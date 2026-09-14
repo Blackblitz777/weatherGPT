@@ -3,11 +3,12 @@ WeatherGPT — a multilingual weather dashboard with a small rule-based
 weather assistant, built with Streamlit and the free Open-Meteo API.
 
 Run:
-    streamlit run weathergpt_app_patched.py
+    streamlit run weathergpt_app_backend_connected.py
 """
 
 from datetime import datetime
 from html import escape
+import os
 
 import requests
 import streamlit as st
@@ -459,9 +460,11 @@ st.markdown(
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
-# WeatherGPT FastAPI backend
-# Change this if the backend is running on another machine/port.
-BACKEND_URL = "http://127.0.0.1:8000"
+# WeatherGPT FastAPI backend. Override for a remote/containerized backend.
+BACKEND_URL = os.getenv(
+    "WEATHERGPT_BACKEND_URL",
+    "http://127.0.0.1:8000",
+).rstrip("/")
 
 BACKEND_LANGUAGE_CODES = {
     "English": "en",
@@ -1071,6 +1074,6 @@ st.caption(t["footer"])
 
 # This file is intentionally kept as a normal Streamlit script.
 # Run:
-#     python -m py_compile weathergpt_app_patched.py
+#     python -m py_compile weathergpt_app_backend_connected.py
 # then:
-#     streamlit run weathergpt_app_patched.py
+#     streamlit run weathergpt_app_backend_connected.py

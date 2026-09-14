@@ -1,8 +1,8 @@
 import sqlite3
 from pathlib import Path
 
-from app.config import SQLITE_PATH
-from app.models import Advisory
+from .config import SQLITE_PATH
+from .models import Advisory
 
 
 def _get_connection():

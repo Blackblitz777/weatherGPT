@@ -1,20 +1,40 @@
 """
-WeatherGPT — multilingual weather dashboard and rule-based weather assistant.
+WeatherGPT — multilingual weather dashboard, backend-connected AI assistant.
+
+This file merges two earlier versions of the app:
+  - The original rule-based prototype's clean chat-bubble presentation
+    (st.chat_message user/assistant bubbles, chat history rendered right
+    under the input box).
+  - The backend-connected version's full logic: Open-Meteo geocoding +
+    weather, the WeatherGPT FastAPI backend for chat (Groq + RAG + weather
+    context + risk analysis + crop advisory), and 6-language UI.
+
+Every reply from the backend (weather snapshot, risk assessment, crop
+advisory) is rendered *inside* its own chat bubble, right under the
+assistant's text reply — instead of being dumped into separate cards after
+the whole conversation. That's the "visually proclaimed and included"
+chatbox behaviour this merge was asked for.
 
 Features:
 - Open-Meteo geocoding and live weather data
 - Current conditions + 7-day forecast
 - Celsius/Fahrenheit display
 - English, Hindi, Telugu, Tamil, Kannada and Malayalam UI
-- Weather-aware chat responses
+- AI-powered chat through the WeatherGPT FastAPI backend
+- Backend uses Groq + RAG + weather context + risk analysis + crop advisory
+- Each chat reply carries its own weather / risk / advisory detail cards
 - Optional voice recording input when supported by Streamlit
 
 Run:
-    streamlit run Frontend_UI_patched.py
+    streamlit run Frontend_UI_merged.py
+
+Env:
+    WEATHERGPT_BACKEND_URL   (defaults to http://127.0.0.1:8000)
 """
 
 from datetime import datetime
 from html import escape
+import os
 
 import requests
 import streamlit as st
@@ -58,14 +78,6 @@ LANGUAGES = {
         "voice_received": "🎙️ Voice recording received. Connect a speech-to-text API to convert this recording into a weather question.",
         "city_not_found": "❌ City not found. Please enter a valid city.",
         "weather_error": "❌ Unable to get weather data. Please try again.",
-        "carry_umbrella": "☔ Yes, carry an umbrella.",
-        "no_umbrella": "🌤️ You probably don't need an umbrella.",
-        "rain_chance": "The chance of rain is",
-        "hot": "🔥 It is going to be quite hot today. Stay hydrated and avoid prolonged exposure to the heat.",
-        "warm": "🌡️ It will be warm today. Keep yourself hydrated.",
-        "comfortable": "🌤️ The temperature looks fairly comfortable today.",
-        "good_outdoor": "🚶 Good conditions for outdoor activities.",
-        "outdoor_warning": "⚠️ Outdoor plans may need some preparation.",
         "weather_update": "🌤️ Weather Update",
         "condition": "Condition",
         "main_title": "WeatherGPT 🌤️",
@@ -77,222 +89,118 @@ LANGUAGES = {
         "hackathon": "Hackathon Prototype",
         "weather_ai": "Weather + AI",
         "unknown": "Unknown",
+        "backend_unavailable": "⚠️ AI backend unavailable. Please start the WeatherGPT backend and try again.",
     },
     "Hindi": {
-        "search_location": "📍 स्थान खोजें",
-        "temperature": "🌡️ तापमान",
-        "celsius": "सेल्सियस (°C)",
-        "fahrenheit": "फ़ारेनहाइट (°F)",
-        "current_weather": "वर्तमान मौसम",
-        "feels_like": "महसूस होने वाला तापमान",
-        "todays_high": "आज का अधिकतम",
-        "todays_low": "आज का न्यूनतम",
-        "weather_details": "📊 मौसम की जानकारी",
-        "humidity": "💧 नमी",
-        "wind": "💨 हवा",
-        "rain": "🌧️ बारिश",
-        "pressure": "🔵 वायुदाब",
-        "forecast": "📅 7-दिन का मौसम पूर्वानुमान",
-        "today": "आज",
-        "assistant": "🤖 WeatherGPT",
-        "assistant_desc": "मौसम के बारे में कुछ भी पूछें।",
+        "search_location": "📍 स्थान खोजें", "temperature": "🌡️ तापमान",
+        "celsius": "सेल्सियस (°C)", "fahrenheit": "फ़ारेनहाइट (°F)",
+        "current_weather": "वर्तमान मौसम", "feels_like": "महसूस होने वाला तापमान",
+        "todays_high": "आज का अधिकतम", "todays_low": "आज का न्यूनतम",
+        "weather_details": "📊 मौसम की जानकारी", "humidity": "💧 नमी",
+        "wind": "💨 हवा", "rain": "🌧️ बारिश", "pressure": "🔵 वायुदाब",
+        "forecast": "📅 7-दिन का मौसम पूर्वानुमान", "today": "आज",
+        "assistant": "🤖 WeatherGPT", "assistant_desc": "मौसम के बारे में कुछ भी पूछें।",
         "chat_placeholder": "आज के मौसम के बारे में पूछें...",
         "voice_received": "🎙️ आवाज़ की रिकॉर्डिंग प्राप्त हुई। इसे मौसम के प्रश्न में बदलने के लिए Speech-to-Text API जोड़ें।",
         "city_not_found": "❌ शहर नहीं मिला। कृपया सही शहर दर्ज करें।",
         "weather_error": "❌ मौसम की जानकारी प्राप्त नहीं हो सकी। कृपया पुनः प्रयास करें।",
-        "carry_umbrella": "☔ हाँ, छाता साथ ले जाना अच्छा रहेगा।",
-        "no_umbrella": "🌤️ शायद आपको छाते की आवश्यकता नहीं होगी।",
-        "rain_chance": "बारिश की संभावना",
-        "hot": "🔥 आज काफी गर्मी रहेगी। पर्याप्त पानी पिएँ और लंबे समय तक धूप में रहने से बचें।",
-        "warm": "🌡️ आज मौसम गर्म रहेगा। पर्याप्त पानी पीते रहें।",
-        "comfortable": "🌤️ आज तापमान काफी आरामदायक रहेगा।",
-        "good_outdoor": "🚶 बाहर की गतिविधियों के लिए मौसम अच्छा है।",
-        "outdoor_warning": "⚠️ बाहर जाने की योजना में थोड़ी तैयारी की आवश्यकता हो सकती है।",
-        "weather_update": "🌤️ मौसम अपडेट",
-        "condition": "स्थिति",
-        "main_title": "WeatherGPT 🌤️",
-        "main_subtitle": "आपका बुद्धिमान मौसम सहायक",
+        "weather_update": "🌤️ मौसम अपडेट", "condition": "स्थिति",
+        "main_title": "WeatherGPT 🌤️", "main_subtitle": "आपका बुद्धिमान मौसम सहायक",
         "footer": "WeatherGPT • AI मौसम सहायक • हैकाथॉन प्रोटोटाइप",
-        "enter_city": "शहर दर्ज करें...",
-        "language": "🌐 भाषा",
-        "loading_weather": "मौसम लोड हो रहा है...",
-        "hackathon": "हैकाथॉन प्रोटोटाइप",
-        "weather_ai": "मौसम + AI",
-        "unknown": "अज्ञात",
+        "enter_city": "शहर दर्ज करें...", "language": "🌐 भाषा",
+        "loading_weather": "मौसम लोड हो रहा है...", "hackathon": "हैकाथॉन प्रोटोटाइप",
+        "weather_ai": "मौसम + AI", "unknown": "अज्ञात",
+        "backend_unavailable": "⚠️ AI बैकएंड उपलब्ध नहीं है। कृपया WeatherGPT बैकएंड शुरू करके फिर प्रयास करें।",
     },
     "Telugu": {
-        "search_location": "📍 ప్రదేశాన్ని వెతకండి",
-        "temperature": "🌡️ ఉష్ణోగ్రత",
-        "celsius": "సెల్సియస్ (°C)",
-        "fahrenheit": "ఫారెన్‌హీట్ (°F)",
-        "current_weather": "ప్రస్తుత వాతావరణం",
-        "feels_like": "అనిపించే ఉష్ణోగ్రత",
-        "todays_high": "ఈరోజు గరిష్ఠం",
-        "todays_low": "ఈరోజు కనిష్ఠం",
-        "weather_details": "📊 వాతావరణ వివరాలు",
-        "humidity": "💧 తేమ",
-        "wind": "💨 గాలి",
-        "rain": "🌧️ వర్షం",
-        "pressure": "🔵 వాయు పీడనం",
-        "forecast": "📅 7 రోజుల వాతావరణ అంచనా",
-        "today": "ఈరోజు",
-        "assistant": "🤖 WeatherGPT",
-        "assistant_desc": "వాతావరణం గురించి ఏదైనా అడగండి.",
+        "search_location": "📍 ప్రదేశాన్ని వెతకండి", "temperature": "🌡️ ఉష్ణోగ్రత",
+        "celsius": "సెల్సియస్ (°C)", "fahrenheit": "ఫారెన్‌హీట్ (°F)",
+        "current_weather": "ప్రస్తుత వాతావరణం", "feels_like": "అనిపించే ఉష్ణోగ్రత",
+        "todays_high": "ఈరోజు గరిష్ఠం", "todays_low": "ఈరోజు కనిష్ఠం",
+        "weather_details": "📊 వాతావరణ వివరాలు", "humidity": "💧 తేమ",
+        "wind": "💨 గాలి", "rain": "🌧️ వర్షం", "pressure": "🔵 వాయు పీడనం",
+        "forecast": "📅 7 రోజుల వాతావరణ అంచనా", "today": "ఈరోజు",
+        "assistant": "🤖 WeatherGPT", "assistant_desc": "వాతావరణం గురించి ఏదైనా అడగండి.",
         "chat_placeholder": "ఈరోజు వాతావరణం గురించి అడగండి...",
         "voice_received": "🎙️ వాయిస్ రికార్డింగ్ అందింది. దీన్ని వాతావరణ ప్రశ్నగా మార్చడానికి Speech-to-Text APIని కనెక్ట్ చేయండి.",
         "city_not_found": "❌ నగరం కనుగొనబడలేదు. దయచేసి సరైన నగరాన్ని నమోదు చేయండి.",
         "weather_error": "❌ వాతావరణ సమాచారం పొందలేకపోయాము. దయచేసి మళ్లీ ప్రయత్నించండి.",
-        "carry_umbrella": "☔ అవును, గొడుగు తీసుకెళ్లడం మంచిది.",
-        "no_umbrella": "🌤️ బహుశా గొడుగు అవసరం ఉండకపోవచ్చు.",
-        "rain_chance": "వర్షం పడే అవకాశం",
-        "hot": "🔥 ఈరోజు చాలా వేడిగా ఉంటుంది. ఎక్కువ నీరు తాగండి మరియు ఎక్కువసేపు ఎండలో ఉండకండి.",
-        "warm": "🌡️ ఈరోజు వెచ్చగా ఉంటుంది. తగినంత నీరు తాగుతూ ఉండండి.",
-        "comfortable": "🌤️ ఈరోజు ఉష్ణోగ్రత సౌకర్యవంతంగా ఉంటుంది.",
-        "good_outdoor": "🚶 బయట కార్యకలాపాలకు వాతావరణం అనుకూలంగా ఉంది.",
-        "outdoor_warning": "⚠️ బయట కార్యక్రమాలకు కొంత ముందస్తు జాగ్రత్త అవసరం కావచ్చు.",
-        "weather_update": "🌤️ వాతావరణ సమాచారం",
-        "condition": "పరిస్థితి",
-        "main_title": "WeatherGPT 🌤️",
-        "main_subtitle": "మీ తెలివైన వాతావరణ సహాయకుడు",
+        "weather_update": "🌤️ వాతావరణ సమాచారం", "condition": "పరిస్థితి",
+        "main_title": "WeatherGPT 🌤️", "main_subtitle": "మీ తెలివైన వాతావరణ సహాయకుడు",
         "footer": "WeatherGPT • AI వాతావరణ సహాయకుడు • హ్యాకథాన్ ప్రోటోటైప్",
-        "enter_city": "నగరాన్ని నమోదు చేయండి...",
-        "language": "🌐 భాష",
-        "loading_weather": "వాతావరణం లోడ్ అవుతోంది...",
-        "hackathon": "హ్యాకథాన్ ప్రోటోటైప్",
-        "weather_ai": "వాతావరణం + AI",
-        "unknown": "తెలియదు",
+        "enter_city": "నగరాన్ని నమోదు చేయండి...", "language": "🌐 భాష",
+        "loading_weather": "వాతావరణం లోడ్ అవుతోంది...", "hackathon": "హ్యాకథాన్ ప్రోటోటైప్",
+        "weather_ai": "వాతావరణం + AI", "unknown": "తెలియదు",
+        "backend_unavailable": "⚠️ AI బ్యాకెండ్ అందుబాటులో లేదు. దయచేసి WeatherGPT బ్యాకెండ్‌ను ప్రారంభించి మళ్లీ ప్రయత్నించండి.",
     },
     "Tamil": {
-        "search_location": "📍 இடத்தைத் தேடுங்கள்",
-        "temperature": "🌡️ வெப்பநிலை",
-        "celsius": "செல்சியஸ் (°C)",
-        "fahrenheit": "ஃபாரன்ஹீட் (°F)",
-        "current_weather": "தற்போதைய வானிலை",
-        "feels_like": "உணரப்படும் வெப்பநிலை",
-        "todays_high": "இன்றைய அதிகபட்சம்",
-        "todays_low": "இன்றைய குறைந்தபட்சம்",
-        "weather_details": "📊 வானிலை விவரங்கள்",
-        "humidity": "💧 ஈரப்பதம்",
-        "wind": "💨 காற்று",
-        "rain": "🌧️ மழை",
-        "pressure": "🔵 காற்றழுத்தம்",
-        "forecast": "📅 7 நாள் வானிலை முன்னறிவிப்பு",
-        "today": "இன்று",
-        "assistant": "🤖 WeatherGPT",
-        "assistant_desc": "வானிலை பற்றி எதையும் கேளுங்கள்.",
+        "search_location": "📍 இடத்தைத் தேடுங்கள்", "temperature": "🌡️ வெப்பநிலை",
+        "celsius": "செல்சியஸ் (°C)", "fahrenheit": "ஃபாரன்ஹீட் (°F)",
+        "current_weather": "தற்போதைய வானிலை", "feels_like": "உணரப்படும் வெப்பநிலை",
+        "todays_high": "இன்றைய அதிகபட்சம்", "todays_low": "இன்றைய குறைந்தபட்சம்",
+        "weather_details": "📊 வானிலை விவரங்கள்", "humidity": "💧 ஈரப்பதம்",
+        "wind": "💨 காற்று", "rain": "🌧️ மழை", "pressure": "🔵 காற்றழுத்தம்",
+        "forecast": "📅 7 நாள் வானிலை முன்னறிவிப்பு", "today": "இன்று",
+        "assistant": "🤖 WeatherGPT", "assistant_desc": "வானிலை பற்றி எதையும் கேளுங்கள்.",
         "chat_placeholder": "இன்றைய வானிலை பற்றி கேளுங்கள்...",
         "voice_received": "🎙️ குரல் பதிவு பெறப்பட்டது. இதை வானிலை கேள்வியாக மாற்ற Speech-to-Text API-ஐ இணைக்கவும்.",
         "city_not_found": "❌ நகரம் கிடைக்கவில்லை. சரியான நகரத்தை உள்ளிடவும்.",
         "weather_error": "❌ வானிலைத் தகவலைப் பெற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
-        "carry_umbrella": "☔ ஆம், குடை எடுத்துச் செல்வது நல்லது.",
-        "no_umbrella": "🌤️ குடை தேவையில்லை என்று தெரிகிறது.",
-        "rain_chance": "மழைக்கான வாய்ப்பு",
-        "hot": "🔥 இன்று மிகவும் வெப்பமாக இருக்கும். போதுமான தண்ணீர் குடித்து, அதிக நேரம் வெயிலில் இருப்பதைத் தவிர்க்கவும்.",
-        "warm": "🌡️ இன்று வெப்பமாக இருக்கும். போதுமான தண்ணீர் குடிக்கவும்.",
-        "comfortable": "🌤️ இன்று வெப்பநிலை சௌகரியமாக இருக்கும்.",
-        "good_outdoor": "🚶 வெளிப்புற நடவடிக்கைகளுக்கு வானிலை ஏற்றதாக உள்ளது.",
-        "outdoor_warning": "⚠️ வெளிப்புற திட்டங்களுக்கு சில முன்னெச்சரிக்கைகள் தேவைப்படலாம்.",
-        "weather_update": "🌤️ வானிலை தகவல்",
-        "condition": "நிலை",
-        "main_title": "WeatherGPT 🌤️",
-        "main_subtitle": "உங்கள் அறிவார்ந்த வானிலை துணை",
+        "weather_update": "🌤️ வானிலை தகவல்", "condition": "நிலை",
+        "main_title": "WeatherGPT 🌤️", "main_subtitle": "உங்கள் அறிவார்ந்த வானிலை துணை",
         "footer": "WeatherGPT • AI வானிலை உதவியாளர் • ஹேக்கத்தான் முன்மாதிரி",
-        "enter_city": "நகரத்தை உள்ளிடவும்...",
-        "language": "🌐 மொழி",
-        "loading_weather": "வானிலை ஏற்றப்படுகிறது...",
-        "hackathon": "ஹேக்கத்தான் முன்மாதிரி",
-        "weather_ai": "வானிலை + AI",
-        "unknown": "தெரியவில்லை",
+        "enter_city": "நகரத்தை உள்ளிடவும்...", "language": "🌐 மொழி",
+        "loading_weather": "வானிலை ஏற்றப்படுகிறது...", "hackathon": "ஹேக்கத்தான் முன்மாதிரி",
+        "weather_ai": "வானிலை + AI", "unknown": "தெரியவில்லை",
+        "backend_unavailable": "⚠️ AI பின்தளம் கிடைக்கவில்லை. WeatherGPT பின்தளத்தைத் தொடங்கி மீண்டும் முயற்சிக்கவும்.",
     },
     "Kannada": {
-        "search_location": "📍 ಸ್ಥಳ ಹುಡುಕಿ",
-        "temperature": "🌡️ ತಾಪಮಾನ",
-        "celsius": "ಸೆಲ್ಸಿಯಸ್ (°C)",
-        "fahrenheit": "ಫ್ಯಾರನ್‌ಹೀಟ್ (°F)",
-        "current_weather": "ಪ್ರಸ್ತುತ ಹವಾಮಾನ",
-        "feels_like": "ಅನುಭವವಾಗುವ ತಾಪಮಾನ",
-        "todays_high": "ಇಂದಿನ ಗರಿಷ್ಠ",
-        "todays_low": "ಇಂದಿನ ಕನಿಷ್ಠ",
-        "weather_details": "📊 ಹವಾಮಾನ ವಿವರಗಳು",
-        "humidity": "💧 ತೇವಾಂಶ",
-        "wind": "💨 ಗಾಳಿ",
-        "rain": "🌧️ ಮಳೆ",
-        "pressure": "🔵 ವಾಯು ಒತ್ತಡ",
-        "forecast": "📅 7 ದಿನಗಳ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ",
-        "today": "ಇಂದು",
-        "assistant": "🤖 WeatherGPT",
-        "assistant_desc": "ಹವಾಮಾನದ ಬಗ್ಗೆ ಏನು ಬೇಕಾದರೂ ಕೇಳಿ.",
+        "search_location": "📍 ಸ್ಥಳ ಹುಡುಕಿ", "temperature": "🌡️ ತಾಪಮಾನ",
+        "celsius": "ಸೆಲ್ಸಿಯಸ್ (°C)", "fahrenheit": "ಫ್ಯಾರನ್‌ಹೀಟ್ (°F)",
+        "current_weather": "ಪ್ರಸ್ತುತ ಹವಾಮಾನ", "feels_like": "ಅನುಭವವಾಗುವ ತಾಪಮಾನ",
+        "todays_high": "ಇಂದಿನ ಗರಿಷ್ಠ", "todays_low": "ಇಂದಿನ ಕನಿಷ್ಠ",
+        "weather_details": "📊 ಹವಾಮಾನ ವಿವರಗಳು", "humidity": "💧 ತೇವಾಂಶ",
+        "wind": "💨 ಗಾಳಿ", "rain": "🌧️ ಮಳೆ", "pressure": "🔵 ವಾಯು ಒತ್ತಡ",
+        "forecast": "📅 7 ದಿನಗಳ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ", "today": "ಇಂದು",
+        "assistant": "🤖 WeatherGPT", "assistant_desc": "ಹವಾಮಾನದ ಬಗ್ಗೆ ಏನು ಬೇಕಾದರೂ ಕೇಳಿ.",
         "chat_placeholder": "ಇಂದಿನ ಹವಾಮಾನದ ಬಗ್ಗೆ ಕೇಳಿ...",
         "voice_received": "🎙️ ಧ್ವನಿ ರೆಕಾರ್ಡಿಂಗ್ ಸ್ವೀಕರಿಸಲಾಗಿದೆ. ಇದನ್ನು ಹವಾಮಾನ ಪ್ರಶ್ನೆಯಾಗಿ ಪರಿವರ್ತಿಸಲು Speech-to-Text API ಸಂಪರ್ಕಿಸಿ.",
         "city_not_found": "❌ ನಗರ ಕಂಡುಬಂದಿಲ್ಲ. ದಯವಿಟ್ಟು ಸರಿಯಾದ ನಗರವನ್ನು ನಮೂದಿಸಿ.",
         "weather_error": "❌ ಹವಾಮಾನ ಮಾಹಿತಿಯನ್ನು ಪಡೆಯಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-        "carry_umbrella": "☔ ಹೌದು, ಛತ್ರಿ ತೆಗೆದುಕೊಂಡು ಹೋಗುವುದು ಉತ್ತಮ.",
-        "no_umbrella": "🌤️ ಬಹುಶಃ ಛತ್ರಿಯ ಅಗತ್ಯವಿಲ್ಲ.",
-        "rain_chance": "ಮಳೆಯ ಸಾಧ್ಯತೆ",
-        "hot": "🔥 ಇಂದು ತುಂಬಾ ಬಿಸಿಯಾಗಿರುತ್ತದೆ. ಸಾಕಷ್ಟು ನೀರು ಕುಡಿಯಿರಿ ಮತ್ತು ಹೆಚ್ಚು ಸಮಯ ಬಿಸಿಲಿನಲ್ಲಿ ಇರಬೇಡಿ.",
-        "warm": "🌡️ ಇಂದು ಬೆಚ್ಚಗಿರುತ್ತದೆ. ಸಾಕಷ್ಟು ನೀರು ಕುಡಿಯಿರಿ.",
-        "comfortable": "🌤️ ಇಂದು ತಾಪಮಾನ ಆರಾಮದಾಯಕವಾಗಿರುತ್ತದೆ.",
-        "good_outdoor": "🚶 ಹೊರಾಂಗಣ ಚಟುವಟಿಕೆಗಳಿಗೆ ಹವಾಮಾನ ಉತ್ತಮವಾಗಿದೆ.",
-        "outdoor_warning": "⚠️ ಹೊರಾಂಗಣ ಯೋಜನೆಗಳಿಗೆ ಸ್ವಲ್ಪ ಮುನ್ನೆಚ್ಚರಿಕೆ ಅಗತ್ಯವಿರಬಹುದು.",
-        "weather_update": "🌤️ ಹವಾಮಾನ ಮಾಹಿತಿ",
-        "condition": "ಸ್ಥಿತಿ",
-        "main_title": "WeatherGPT 🌤️",
-        "main_subtitle": "ನಿಮ್ಮ ಬುದ್ಧಿವಂತ ಹವಾಮಾನ ಸಹಾಯಕ",
+        "weather_update": "🌤️ ಹವಾಮಾನ ಮಾಹಿತಿ", "condition": "ಸ್ಥಿತಿ",
+        "main_title": "WeatherGPT 🌤️", "main_subtitle": "ನಿಮ್ಮ ಬುದ್ಧಿವಂತ ಹವಾಮಾನ ಸಹಾಯಕ",
         "footer": "WeatherGPT • AI ಹವಾಮಾನ ಸಹಾಯಕ • ಹ್ಯಾಕಥಾನ್ ಪ್ರೋಟೋಟೈಪ್",
-        "enter_city": "ನಗರವನ್ನು ನಮೂದಿಸಿ...",
-        "language": "🌐 ಭಾಷೆ",
-        "loading_weather": "ಹವಾಮಾನ ಲೋಡ್ ಆಗುತ್ತಿದೆ...",
-        "hackathon": "ಹ್ಯಾಕಥಾನ್ ಪ್ರೋಟೋಟೈಪ್",
-        "weather_ai": "ಹವಾಮಾನ + AI",
-        "unknown": "ತಿಳಿದಿಲ್ಲ",
+        "enter_city": "ನಗರವನ್ನು ನಮೂದಿಸಿ...", "language": "🌐 ಭಾಷೆ",
+        "loading_weather": "ಹವಾಮಾನ ಲೋಡ್ ಆಗುತ್ತಿದೆ...", "hackathon": "ಹ್ಯಾಕಥಾನ್ ಪ್ರೋಟೋಟೈಪ್",
+        "weather_ai": "ಹವಾಮಾನ + AI", "unknown": "ತಿಳಿದಿಲ್ಲ",
+        "backend_unavailable": "⚠️ AI ಬ್ಯಾಕೆಂಡ್ ಲಭ್ಯವಿಲ್ಲ. WeatherGPT ಬ್ಯಾಕೆಂಡ್ ಅನ್ನು ಪ್ರಾರಂಭಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     },
     "Malayalam": {
-        "search_location": "📍 സ്ഥലം തിരയുക",
-        "temperature": "🌡️ താപനില",
-        "celsius": "സെൽഷ്യസ് (°C)",
-        "fahrenheit": "ഫാരൻഹീറ്റ് (°F)",
-        "current_weather": "നിലവിലെ കാലാവസ്ഥ",
-        "feels_like": "അനുഭവപ്പെടുന്ന താപനില",
-        "todays_high": "ഇന്നത്തെ ഉയർന്ന താപനില",
-        "todays_low": "ഇന്നത്തെ കുറഞ്ഞ താപനില",
-        "weather_details": "📊 കാലാവസ്ഥാ വിവരങ്ങൾ",
-        "humidity": "💧 ഈർപ്പം",
-        "wind": "💨 കാറ്റ്",
-        "rain": "🌧️ മഴ",
-        "pressure": "🔵 മർദ്ദം",
-        "forecast": "📅 7 ദിവസത്തെ കാലാവസ്ഥാ പ്രവചനം",
-        "today": "ഇന്ന്",
-        "assistant": "🤖 WeatherGPT",
-        "assistant_desc": "കാലാവസ്ഥയെക്കുറിച്ച് എന്തും ചോദിക്കാം.",
+        "search_location": "📍 സ്ഥലം തിരയുക", "temperature": "🌡️ താപനില",
+        "celsius": "സെൽഷ്യസ് (°C)", "fahrenheit": "ഫാരൻഹീറ്റ് (°F)",
+        "current_weather": "നിലവിലെ കാലാവസ്ഥ", "feels_like": "അനുഭവപ്പെടുന്ന താപനില",
+        "todays_high": "ഇന്നത്തെ ഉയർന്ന താപനില", "todays_low": "ഇന്നത്തെ കുറഞ്ഞ താപനില",
+        "weather_details": "📊 കാലാവസ്ഥാ വിവരങ്ങൾ", "humidity": "💧 ഈർപ്പം",
+        "wind": "💨 കാറ്റ്", "rain": "🌧️ മഴ", "pressure": "🔵 മർദ്ദം",
+        "forecast": "📅 7 ദിവസത്തെ കാലാവസ്ഥാ പ്രവചനം", "today": "ഇന്ന്",
+        "assistant": "🤖 WeatherGPT", "assistant_desc": "കാലാവസ്ഥയെക്കുറിച്ച് എന്തും ചോദിക്കാം.",
         "chat_placeholder": "ഇന്നത്തെ കാലാവസ്ഥയെക്കുറിച്ച് ചോദിക്കുക...",
         "voice_received": "🎙️ ശബ്ദ റെക്കോർഡിംഗ് ലഭിച്ചു. ഇത് കാലാവസ്ഥാ ചോദ്യമാക്കി മാറ്റാൻ Speech-to-Text API ബന്ധിപ്പിക്കുക.",
         "city_not_found": "❌ നഗരം കണ്ടെത്താനായില്ല. സാധുവായ നഗരം നൽകുക.",
         "weather_error": "❌ കാലാവസ്ഥാ വിവരങ്ങൾ ലഭ്യമാക്കാൻ കഴിഞ്ഞില്ല. വീണ്ടും ശ്രമിക്കുക.",
-        "carry_umbrella": "☔ അതെ, കുട കൊണ്ടുപോകുന്നത് നല്ലതാണ്.",
-        "no_umbrella": "🌤️ ഒരുപക്ഷേ കുട ആവശ്യമില്ല.",
-        "rain_chance": "മഴയ്ക്കുള്ള സാധ്യത",
-        "hot": "🔥 ഇന്ന് വളരെ ചൂടായിരിക്കും. ധാരാളം വെള്ളം കുടിക്കുകയും കൂടുതൽ സമയം വെയിലത്ത് നിൽക്കുന്നത് ഒഴിവാക്കുകയും ചെയ്യുക.",
-        "warm": "🌡️ ഇന്ന് ചൂടുള്ള കാലാവസ്ഥയായിരിക്കും. ആവശ്യത്തിന് വെള്ളം കുടിക്കുക.",
-        "comfortable": "🌤️ ഇന്ന് താപനില സുഖകരമായിരിക്കും.",
-        "good_outdoor": "🚶 പുറം പ്രവർത്തനങ്ങൾക്ക് കാലാവസ്ഥ നല്ലതാണ്.",
-        "outdoor_warning": "⚠️ പുറം പ്രവർത്തനങ്ങൾക്ക് ചില മുൻകരുതലുകൾ ആവശ്യമായി വരാം.",
-        "weather_update": "🌤️ കാലാവസ്ഥാ അപ്‌ഡേറ്റ്",
-        "condition": "അവസ്ഥ",
-        "main_title": "WeatherGPT 🌤️",
-        "main_subtitle": "നിങ്ങളുടെ ബുദ്ധിമാനായ കാലാവസ്ഥാ സഹായി",
+        "weather_update": "🌤️ കാലാവസ്ഥാ അപ്‌ഡേറ്റ്", "condition": "അവസ്ഥ",
+        "main_title": "WeatherGPT 🌤️", "main_subtitle": "നിങ്ങളുടെ ബുദ്ധിമാനായ കാലാവസ്ഥാ സഹായി",
         "footer": "WeatherGPT • AI കാലാവസ്ഥാ സഹായി • ഹാക്കത്തോൺ പ്രോട്ടോടൈപ്പ്",
-        "enter_city": "നഗരം നൽകുക...",
-        "language": "🌐 ഭാഷ",
-        "loading_weather": "കാലാവസ്ഥ ലോഡ് ചെയ്യുന്നു...",
-        "hackathon": "ഹാക്കത്തോൺ പ്രോട്ടോടൈപ്പ്",
-        "weather_ai": "കാലാവസ്ഥ + AI",
-        "unknown": "അജ്ഞാതം",
+        "enter_city": "നഗരം നൽകുക...", "language": "🌐 ഭാഷ",
+        "loading_weather": "കാലാവസ്ഥ ലോഡ് ചെയ്യുന്നു...", "hackathon": "ഹാക്കത്തോൺ പ്രോട്ടോടൈപ്പ്",
+        "weather_ai": "കാലാവസ്ഥ + AI", "unknown": "അജ്ഞാതം",
+        "backend_unavailable": "⚠️ AI ബാക്കെൻഡ് ലഭ്യമല്ല. WeatherGPT ബാക്കെൻഡ് ആരംഭിച്ച് വീണ്ടും ശ്രമിക്കുക.",
     },
 }
 
 
 # =============================================================
-# WEATHER-CODE TRANSLATIONS (Open-Meteo WMO codes)
+# WEATHER-CODE TRANSLATIONS — Open-Meteo WMO codes
 # =============================================================
 
 WEATHER_TRANSLATIONS = {
@@ -376,42 +284,109 @@ WEATHER_TRANSLATIONS = {
     },
 }
 
+
+# =============================================================
+# DAY TRANSLATIONS
+# =============================================================
+
 DAY_TRANSLATIONS = {
-    "English": {
-        "Monday": "Monday", "Tuesday": "Tuesday", "Wednesday": "Wednesday",
-        "Thursday": "Thursday", "Friday": "Friday", "Saturday": "Saturday", "Sunday": "Sunday",
-    },
-    "Hindi": {
-        "Monday": "सोमवार", "Tuesday": "मंगलवार", "Wednesday": "बुधवार",
-        "Thursday": "गुरुवार", "Friday": "शुक्रवार", "Saturday": "शनिवार", "Sunday": "रविवार",
-    },
-    "Telugu": {
-        "Monday": "సోమవారం", "Tuesday": "మంగళవారం", "Wednesday": "బుధవారం",
-        "Thursday": "గురువారం", "Friday": "శుక్రవారం", "Saturday": "శనివారం", "Sunday": "ఆదివారం",
-    },
-    "Tamil": {
-        "Monday": "திங்கள்", "Tuesday": "செவ்வாய்", "Wednesday": "புதன்",
-        "Thursday": "வியாழன்", "Friday": "வெள்ளி", "Saturday": "சனி", "Sunday": "ஞாயிறு",
-    },
-    "Kannada": {
-        "Monday": "ಸೋಮವಾರ", "Tuesday": "ಮಂಗಳವಾರ", "Wednesday": "ಬುಧವಾರ",
-        "Thursday": "ಗುರುವಾರ", "Friday": "ಶುಕ್ರವಾರ", "Saturday": "ಶನಿವಾರ", "Sunday": "ಭಾನುವಾರ",
-    },
-    "Malayalam": {
-        "Monday": "തിങ്കളാഴ്ച", "Tuesday": "ചൊവ്വാഴ്ച", "Wednesday": "ബുധനാഴ്ച",
-        "Thursday": "വ്യാഴാഴ്ച", "Friday": "വെള്ളിയാഴ്ച", "Saturday": "ശനിയാഴ്ച", "Sunday": "ഞായറാഴ്ച",
-    },
+    "English": {"Monday": "Monday", "Tuesday": "Tuesday", "Wednesday": "Wednesday",
+        "Thursday": "Thursday", "Friday": "Friday", "Saturday": "Saturday", "Sunday": "Sunday"},
+    "Hindi": {"Monday": "सोमवार", "Tuesday": "मंगलवार", "Wednesday": "बुधवार",
+        "Thursday": "गुरुवार", "Friday": "शुक्रवार", "Saturday": "शनिवार", "Sunday": "रविवार"},
+    "Telugu": {"Monday": "సోమవారం", "Tuesday": "మంగళవారం", "Wednesday": "బుధవారం",
+        "Thursday": "గురువారం", "Friday": "శుక్రవారం", "Saturday": "శనివారం", "Sunday": "ఆదివారం"},
+    "Tamil": {"Monday": "திங்கள்", "Tuesday": "செவ்வாய்", "Wednesday": "புதன்",
+        "Thursday": "வியாழன்", "Friday": "வெள்ளி", "Saturday": "சனி", "Sunday": "ஞாயிறு"},
+    "Kannada": {"Monday": "ಸೋಮವಾರ", "Tuesday": "ಮಂಗಳವಾರ", "Wednesday": "ಬುಧವಾರ",
+        "Thursday": "ಗುರುವಾರ", "Friday": "ಶುಕ್ರವಾರ", "Saturday": "ಶನಿವಾರ", "Sunday": "ಭಾನುವಾರ"},
+    "Malayalam": {"Monday": "തിങ്കളാഴ്ച", "Tuesday": "ചൊവ്വാഴ്ച", "Wednesday": "ബുധനാഴ്ച",
+        "Thursday": "വ്യാഴാഴ്ച", "Friday": "വെള്ളിയാഴ്ച", "Saturday": "ശനിയാഴ്ച", "Sunday": "ഞായറാഴ്ച"},
 }
 
-RAIN_KEYWORDS = [
-    "rain", "umbrella", "बारिश", "छाता", "వర్షం", "గొడుగు",
-    "மழை", "குடை", "ಮಳೆ", "ಛತ್ರಿ", "മഴ", "കുട",
-]
-HOT_KEYWORDS = ["hot", "गर्म", "వేడి", "வெப்பம்", "ಬಿಸಿ", "ചൂട്"]
-OUTDOOR_KEYWORDS = [
-    "trip", "outdoor", "यात्रा", "बाहर", "బయట", "ప్రయాణం",
-    "வெளியே", "பயணம்", "ಹೊರಗೆ", "ಪ್ರಯಾಣ", "പുറത്ത്", "യാത്ര",
-]
+
+# =============================================================
+# BACKEND RESPONSE LABELS (weather / risk / advisory cards)
+# =============================================================
+
+BACKEND_DETAIL_LABELS = {
+    "English": {
+        "details": "Weather Snapshot", "location": "Location", "date": "Date",
+        "temperature": "Temperature", "rainfall": "Rainfall",
+        "precip_probability": "Precipitation probability", "humidity": "Humidity",
+        "wind": "Wind", "condition": "Condition", "risk": "Risk Assessment",
+        "hazard": "Hazard", "level": "Level", "reason": "Reason",
+        "action": "Recommended action", "advisory": "Crop Advisory", "crop": "Crop",
+        "recommendation": "Recommendation", "none": "None", "low": "Low",
+        "moderate": "Moderate", "high": "High", "critical": "Critical",
+        "extreme_rain": "Extreme rain", "very_heavy_rain": "Very heavy rain",
+        "heavy_rain": "Heavy rain", "severe_heat": "Severe heat", "heatwave": "Heatwave",
+        "coldwave": "Coldwave", "damaging_wind": "Damaging wind", "high_wind": "High wind",
+    },
+    "Hindi": {
+        "details": "मौसम स्नैपशॉट", "location": "स्थान", "date": "तारीख",
+        "temperature": "तापमान", "rainfall": "वर्षा",
+        "precip_probability": "वर्षा की संभावना", "humidity": "नमी", "wind": "हवा",
+        "condition": "स्थिति", "risk": "जोखिम आकलन", "hazard": "खतरा", "level": "स्तर",
+        "reason": "कारण", "action": "अनुशंसित कार्रवाई", "advisory": "फसल सलाह",
+        "crop": "फसल", "recommendation": "सिफारिश", "none": "कोई नहीं", "low": "कम",
+        "moderate": "मध्यम", "high": "उच्च", "critical": "गंभीर",
+        "extreme_rain": "अत्यधिक वर्षा", "very_heavy_rain": "बहुत भारी वर्षा",
+        "heavy_rain": "भारी वर्षा", "severe_heat": "भीषण गर्मी", "heatwave": "लू",
+        "coldwave": "शीत लहर", "damaging_wind": "हानिकारक तेज़ हवा", "high_wind": "तेज़ हवा",
+    },
+    "Telugu": {
+        "details": "వాతావరణ స్నాప్‌షాట్", "location": "ప్రదేశం", "date": "తేదీ",
+        "temperature": "ఉష్ణోగ్రత", "rainfall": "వర్షపాతం",
+        "precip_probability": "వర్షపాతం సంభావ్యత", "humidity": "తేమ", "wind": "గాలి",
+        "condition": "పరిస్థితి", "risk": "ప్రమాద అంచనా", "hazard": "ప్రమాదం",
+        "level": "స్థాయి", "reason": "కారణం", "action": "సిఫార్సు చేసిన చర్య",
+        "advisory": "పంట సలహా", "crop": "పంట", "recommendation": "సిఫార్సు",
+        "none": "ఏదీ లేదు", "low": "తక్కువ", "moderate": "మధ్యస్థం", "high": "అధికం",
+        "critical": "తీవ్రమైనది", "extreme_rain": "అత్యంత భారీ వర్షం",
+        "very_heavy_rain": "చాలా భారీ వర్షం", "heavy_rain": "భారీ వర్షం",
+        "severe_heat": "తీవ్రమైన వేడి", "heatwave": "వడగాలులు", "coldwave": "చలి గాలులు",
+        "damaging_wind": "నష్టకరమైన బలమైన గాలి", "high_wind": "బలమైన గాలి",
+    },
+    "Tamil": {
+        "details": "வானிலை சுருக்கம்", "location": "இடம்", "date": "தேதி",
+        "temperature": "வெப்பநிலை", "rainfall": "மழைப்பொழிவு",
+        "precip_probability": "மழைக்கான வாய்ப்பு", "humidity": "ஈரப்பதம்", "wind": "காற்று",
+        "condition": "நிலை", "risk": "ஆபத்து மதிப்பீடு", "hazard": "ஆபத்து", "level": "நிலை",
+        "reason": "காரணம்", "action": "பரிந்துரைக்கப்பட்ட நடவடிக்கை",
+        "advisory": "பயிர் ஆலோசனை", "crop": "பயிர்", "recommendation": "பரிந்துரை",
+        "none": "எதுவுமில்லை", "low": "குறைவு", "moderate": "மிதமான", "high": "அதிகம்",
+        "critical": "மிகவும் தீவிரம்", "extreme_rain": "மிகவும் கனமழை",
+        "very_heavy_rain": "மிக கனமழை", "heavy_rain": "கனமழை",
+        "severe_heat": "கடுமையான வெப்பம்", "heatwave": "வெப்ப அலை", "coldwave": "குளிர் அலை",
+        "damaging_wind": "சேதம் ஏற்படுத்தும் பலத்த காற்று", "high_wind": "பலத்த காற்று",
+    },
+    "Kannada": {
+        "details": "ಹವಾಮಾನ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್", "location": "ಸ್ಥಳ", "date": "ದಿನಾಂಕ",
+        "temperature": "ತಾಪಮಾನ", "rainfall": "ಮಳೆ", "precip_probability": "ಮಳೆಯ ಸಾಧ್ಯತೆ",
+        "humidity": "ತೇವಾಂಶ", "wind": "ಗಾಳಿ", "condition": "ಸ್ಥಿತಿ",
+        "risk": "ಅಪಾಯದ ಮೌಲ್ಯಮಾಪನ", "hazard": "ಅಪಾಯ", "level": "ಮಟ್ಟ", "reason": "ಕಾರಣ",
+        "action": "ಶಿಫಾರಸು ಮಾಡಿದ ಕ್ರಮ", "advisory": "ಬೆಳೆ ಸಲಹೆ", "crop": "ಬೆಳೆ",
+        "recommendation": "ಶಿಫಾರಸು", "none": "ಯಾವುದೂ ಇಲ್ಲ", "low": "ಕಡಿಮೆ",
+        "moderate": "ಮಧ್ಯಮ", "high": "ಹೆಚ್ಚು", "critical": "ತೀವ್ರ",
+        "extreme_rain": "ಅತ್ಯಂತ ಭಾರಿ ಮಳೆ", "very_heavy_rain": "ತುಂಬಾ ಭಾರಿ ಮಳೆ",
+        "heavy_rain": "ಭಾರಿ ಮಳೆ", "severe_heat": "ತೀವ್ರ ಬಿಸಿ", "heatwave": "ಬಿಸಿಗಾಳಿ",
+        "coldwave": "ಚಳಿಗಾಳಿ", "damaging_wind": "ಹಾನಿಕಾರಕ ಬಲವಾದ ಗಾಳಿ", "high_wind": "ಬಲವಾದ ಗಾಳಿ",
+    },
+    "Malayalam": {
+        "details": "കാലാവസ്ഥാ സ്നാപ്പ്‌ഷോട്ട്", "location": "സ്ഥലം", "date": "തീയതി",
+        "temperature": "താപനില", "rainfall": "മഴ", "precip_probability": "മഴയ്ക്കുള്ള സാധ്യത",
+        "humidity": "ഈർപ്പം", "wind": "കാറ്റ്", "condition": "അവസ്ഥ",
+        "risk": "അപകട വിലയിരുത്തൽ", "hazard": "അപകടം", "level": "നില", "reason": "കാരണം",
+        "action": "ശുപാർശ ചെയ്യുന്ന നടപടി", "advisory": "വിള ഉപദേശം", "crop": "വിള",
+        "recommendation": "ശുപാർശ", "none": "ഒന്നുമില്ല", "low": "കുറവ്",
+        "moderate": "മിതമായ", "high": "ഉയർന്ന", "critical": "ഗുരുതരം",
+        "extreme_rain": "അതിശക്തമായ മഴ", "very_heavy_rain": "വളരെ ശക്തമായ മഴ",
+        "heavy_rain": "ശക്തമായ മഴ", "severe_heat": "കടുത്ത ചൂട്", "heatwave": "ഉഷ്ണതരംഗം",
+        "coldwave": "ശീതതരംഗം", "damaging_wind": "നാശനഷ്ടമുണ്ടാക്കുന്ന ശക്തമായ കാറ്റ്",
+        "high_wind": "ശക്തമായ കാറ്റ്",
+    },
+}
 
 
 # =============================================================
@@ -430,21 +405,84 @@ st.markdown(
         border-radius: 20px;
         border: 1px solid #2563eb;
     }
-
-    .top-chat h2 { margin: 0; color: white; }
+    .top-chat h2 { margin: 0; color: white; font-size: 1.7rem; }
     .top-chat p { color: #dbeafe; margin-top: 5px; }
 
-
     .forecast-icon {
-        font-size: 48px;
+        font-size: 56px;
         line-height: 1.2;
         margin: 8px 0 10px 0;
+        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.10));
     }
 
-    .big-temperature {
-        font-size: 52px;
-        font-weight: bold;
+    .big-temperature { font-size: 52px; font-weight: bold; }
+
+    .centered-header { text-align: center; margin-bottom: 10px; }
+    .centered-header h1 { margin-bottom: 0; }
+    .centered-header p { color: #94a3b8; margin-top: 2px; }
+
+    /* Detail cards rendered inline, inside a chat bubble */
+    .bubble-card {
+        border-radius: 16px;
+        padding: 14px 18px;
+        margin-top: 12px;
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
     }
+    .bubble-card-weather {
+        background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(30, 64, 175, 0.06));
+        border-color: rgba(56, 189, 248, 0.35);
+    }
+    .bubble-card-risk {
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(120, 53, 15, 0.05));
+        border-color: rgba(245, 158, 11, 0.35);
+    }
+    .bubble-card-advisory {
+        background: linear-gradient(135deg, rgba(34, 197, 94, 0.16), rgba(6, 78, 59, 0.05));
+        border-color: rgba(34, 197, 94, 0.35);
+    }
+    .bubble-card-title {
+        font-weight: 700;
+        margin-bottom: 10px;
+        font-size: 1.05rem;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #f8fafc;
+    }
+    .bubble-icon {
+        font-size: 1.7rem;
+        line-height: 1;
+        filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.12));
+    }
+    .bubble-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        font-size: 0.92rem;
+        color: #e2e8f0;
+        margin-top: 4px;
+    }
+    .bubble-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+    .bubble-item-emoji { font-size: 1.15rem; }
+    .bubble-row b { color: #f8fafc; }
+    .bubble-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 12px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 700;
+    }
+    .bubble-pill-none, .bubble-pill-low { background: rgba(34, 197, 94, 0.20); color: #4ade80; }
+    .bubble-pill-moderate { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+    .bubble-pill-high { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+    .bubble-pill-critical { background: rgba(239, 68, 68, 0.32); color: #fca5a5; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -458,46 +496,32 @@ st.markdown(
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
-# WeatherGPT FastAPI backend
-BACKEND_URL = "http://127.0.0.1:8000"
+BACKEND_URL = os.getenv(
+    "WEATHERGPT_BACKEND_URL", "http://127.0.0.1:8000"
+).rstrip("/")
 
 BACKEND_LANGUAGE_CODES = {
-    "English": "en",
-    "Hindi": "hi",
-    "Telugu": "te",
-    "Tamil": "ta",
-    "Kannada": "kn",
-    "Malayalam": "ml",
+    "English": "en", "Hindi": "hi", "Telugu": "te",
+    "Tamil": "ta", "Kannada": "kn", "Malayalam": "ml",
 }
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_coordinates(city: str):
-    """Resolve a city name to coordinates."""
     city = (city or "").strip()
     if not city:
         return None
-
-    params = {
-        "name": city,
-        "count": 1,
-        "language": "en",
-        "format": "json",
-    }
-
+    params = {"name": city, "count": 1, "language": "en", "format": "json"}
     try:
         response = requests.get(GEOCODE_URL, params=params, timeout=10)
         response.raise_for_status()
         data = response.json()
     except (requests.RequestException, ValueError):
         return None
-
     results = data.get("results") or []
     if not results:
         return None
-
     result = results[0]
-
     try:
         return {
             "latitude": float(result["latitude"]),
@@ -511,7 +535,6 @@ def get_coordinates(city: str):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def get_weather(latitude: float, longitude: float):
-    """Fetch current conditions and a 7-day forecast."""
     params = {
         "latitude": latitude,
         "longitude": longitude,
@@ -526,40 +549,28 @@ def get_weather(latitude: float, longitude: float):
         "forecast_days": 7,
         "timezone": "auto",
     }
-
     try:
         response = requests.get(FORECAST_URL, params=params, timeout=10)
         response.raise_for_status()
         data = response.json()
     except (requests.RequestException, ValueError):
         return None
-
     if not isinstance(data, dict) or "current" not in data or "daily" not in data:
         return None
-
     return data
 
 
 def weather_description(code, language: str):
-    """Return (icon, translated label) for a WMO weather code."""
-    table = WEATHER_TRANSLATIONS.get(
-        language,
-        WEATHER_TRANSLATIONS["English"],
-    )
-    fallback = (
-        "🌤️",
-        LANGUAGES.get(language, LANGUAGES["English"])["unknown"],
-    )
+    table = WEATHER_TRANSLATIONS.get(language, WEATHER_TRANSLATIONS["English"])
+    fallback = ("🌤️", LANGUAGES.get(language, LANGUAGES["English"])["unknown"])
     try:
         normalized_code = int(float(code))
     except (TypeError, ValueError):
         normalized_code = -1
-
     return table.get(normalized_code, fallback)
 
 
 def safe_float(value, default=0.0):
-    """Convert an API value to float without crashing the UI."""
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -567,7 +578,6 @@ def safe_float(value, default=0.0):
 
 
 def safe_int(value, default=0):
-    """Convert an API value to int without crashing the UI."""
     try:
         return int(round(float(value)))
     except (TypeError, ValueError):
@@ -575,140 +585,23 @@ def safe_int(value, default=0):
 
 
 def convert_temperature(value, unit_is_fahrenheit: bool):
-    """Convert Celsius to the selected display unit."""
     value = safe_float(value)
     return value * 9 / 5 + 32 if unit_is_fahrenheit else value
 
 
 # =============================================================
-# BACKEND RESPONSE TRANSLATIONS
+# BACKEND CHAT — Groq + RAG + weather context + risk + advisory
 # =============================================================
 
-BACKEND_DETAIL_LABELS = {
-    "English": {
-        "details": "📊 WeatherGPT Details",
-        "location": "Location",
-        "date": "Date",
-        "temperature": "Temperature",
-        "rainfall": "Rainfall",
-        "precip_probability": "Precipitation probability",
-        "humidity": "Humidity",
-        "wind": "Wind",
-        "condition": "Condition",
-        "risk": "⚠️ Risk Assessment",
-        "hazard": "Hazard",
-        "level": "Level",
-        "reason": "Reason",
-        "action": "Recommended action",
-        "advisory": "🌾 Crop Advisory",
-        "crop": "Crop",
-        "recommendation": "Recommendation",
-        "none": "None",
-        "low": "Low",
-        "moderate": "Moderate",
-        "high": "High",
-        "critical": "Critical",
-        "extreme_rain": "Extreme rain",
-        "very_heavy_rain": "Very heavy rain",
-        "heavy_rain": "Heavy rain",
-        "severe_heat": "Severe heat",
-        "heatwave": "Heatwave",
-        "coldwave": "Coldwave",
-        "damaging_wind": "Damaging wind",
-        "high_wind": "High wind",
-    },
-    "Hindi": {
-        "details": "📊 WeatherGPT विवरण",
-        "location": "स्थान", "date": "तारीख", "temperature": "तापमान",
-        "rainfall": "वर्षा", "precip_probability": "वर्षा की संभावना",
-        "humidity": "नमी", "wind": "हवा", "condition": "स्थिति",
-        "risk": "⚠️ जोखिम आकलन", "hazard": "खतरा", "level": "स्तर",
-        "reason": "कारण", "action": "अनुशंसित कार्रवाई",
-        "advisory": "🌾 फसल सलाह", "crop": "फसल", "recommendation": "सिफारिश",
-        "none": "कोई नहीं", "low": "कम", "moderate": "मध्यम",
-        "high": "उच्च", "critical": "गंभीर",
-        "extreme_rain": "अत्यधिक वर्षा", "very_heavy_rain": "बहुत भारी वर्षा",
-        "heavy_rain": "भारी वर्षा", "severe_heat": "भीषण गर्मी",
-        "heatwave": "लू", "coldwave": "शीत लहर",
-        "damaging_wind": "हानिकारक तेज़ हवा", "high_wind": "तेज़ हवा",
-    },
-    "Telugu": {
-        "details": "📊 WeatherGPT వివరాలు",
-        "location": "ప్రదేశం", "date": "తేదీ", "temperature": "ఉష్ణోగ్రత",
-        "rainfall": "వర్షపాతం", "precip_probability": "వర్షపాతం సంభావ్యత",
-        "humidity": "తేమ", "wind": "గాలి", "condition": "పరిస్థితి",
-        "risk": "⚠️ ప్రమాద అంచనా", "hazard": "ప్రమాదం", "level": "స్థాయి",
-        "reason": "కారణం", "action": "సిఫార్సు చేసిన చర్య",
-        "advisory": "🌾 పంట సలహా", "crop": "పంట", "recommendation": "సిఫార్సు",
-        "none": "ఏదీ లేదు", "low": "తక్కువ", "moderate": "మధ్యస్థం",
-        "high": "అధికం", "critical": "తీవ్రమైనది",
-        "extreme_rain": "అత్యంత భారీ వర్షం", "very_heavy_rain": "చాలా భారీ వర్షం",
-        "heavy_rain": "భారీ వర్షం", "severe_heat": "తీవ్రమైన వేడి",
-        "heatwave": "వడగాలులు", "coldwave": "చలి గాలులు",
-        "damaging_wind": "నష్టకరమైన బలమైన గాలి", "high_wind": "బలమైన గాలి",
-    },
-    "Tamil": {
-        "details": "📊 WeatherGPT விவரங்கள்",
-        "location": "இடம்", "date": "தேதி", "temperature": "வெப்பநிலை",
-        "rainfall": "மழைப்பொழிவு", "precip_probability": "மழைக்கான வாய்ப்பு",
-        "humidity": "ஈரப்பதம்", "wind": "காற்று", "condition": "நிலை",
-        "risk": "⚠️ ஆபத்து மதிப்பீடு", "hazard": "ஆபத்து", "level": "நிலை",
-        "reason": "காரணம்", "action": "பரிந்துரைக்கப்பட்ட நடவடிக்கை",
-        "advisory": "🌾 பயிர் ஆலோசனை", "crop": "பயிர்", "recommendation": "பரிந்துரை",
-        "none": "எதுவுமில்லை", "low": "குறைவு", "moderate": "மிதமான",
-        "high": "அதிகம்", "critical": "மிகவும் தீவிரம்",
-        "extreme_rain": "மிகவும் கனமழை", "very_heavy_rain": "மிக கனமழை",
-        "heavy_rain": "கனமழை", "severe_heat": "கடுமையான வெப்பம்",
-        "heatwave": "வெப்ப அலை", "coldwave": "குளிர் அலை",
-        "damaging_wind": "சேதம் ஏற்படுத்தும் பலத்த காற்று", "high_wind": "பலத்த காற்று",
-    },
-    "Kannada": {
-        "details": "📊 WeatherGPT ವಿವರಗಳು",
-        "location": "ಸ್ಥಳ", "date": "ದಿನಾಂಕ", "temperature": "ತಾಪಮಾನ",
-        "rainfall": "ಮಳೆ", "precip_probability": "ಮಳೆಯ ಸಾಧ್ಯತೆ",
-        "humidity": "ತೇವಾಂಶ", "wind": "ಗಾಳಿ", "condition": "ಸ್ಥಿತಿ",
-        "risk": "⚠️ ಅಪಾಯದ ಮೌಲ್ಯಮಾಪನ", "hazard": "ಅಪಾಯ", "level": "ಮಟ್ಟ",
-        "reason": "ಕಾರಣ", "action": "ಶಿಫಾರಸು ಮಾಡಿದ ಕ್ರಮ",
-        "advisory": "🌾 ಬೆಳೆ ಸಲಹೆ", "crop": "ಬೆಳೆ", "recommendation": "ಶಿಫಾರಸು",
-        "none": "ಯಾವುದೂ ಇಲ್ಲ", "low": "ಕಡಿಮೆ", "moderate": "ಮಧ್ಯಮ",
-        "high": "ಹೆಚ್ಚು", "critical": "ತೀವ್ರ",
-        "extreme_rain": "ಅತ್ಯಂತ ಭಾರಿ ಮಳೆ", "very_heavy_rain": "ತುಂಬಾ ಭಾರಿ ಮಳೆ",
-        "heavy_rain": "ಭಾರಿ ಮಳೆ", "severe_heat": "ತೀವ್ರ ಬಿಸಿ",
-        "heatwave": "ಬಿಸಿಗಾಳಿ", "coldwave": "ಚಳಿಗಾಳಿ",
-        "damaging_wind": "ಹಾನಿಕಾರಕ ಬಲವಾದ ಗಾಳಿ", "high_wind": "ಬಲವಾದ ಗಾಳಿ",
-    },
-    "Malayalam": {
-        "details": "📊 WeatherGPT വിശദാംശങ്ങൾ",
-        "location": "സ്ഥലം", "date": "തീയതി", "temperature": "താപനില",
-        "rainfall": "മഴ", "precip_probability": "മഴയ്ക്കുള്ള സാധ്യത",
-        "humidity": "ഈർപ്പം", "wind": "കാറ്റ്", "condition": "അവസ്ഥ",
-        "risk": "⚠️ അപകട വിലയിരുത്തൽ", "hazard": "അപകടം", "level": "നില",
-        "reason": "കാരണം", "action": "ശുപാർശ ചെയ്യുന്ന നടപടി",
-        "advisory": "🌾 വിള ഉപദേശം", "crop": "വിള", "recommendation": "ശുപാർശ",
-        "none": "ഒന്നുമില്ല", "low": "കുറവ്", "moderate": "മിതമായ",
-        "high": "ഉയർന്ന", "critical": "ഗുരുതരം",
-        "extreme_rain": "അതിശക്തമായ മഴ", "very_heavy_rain": "വളരെ ശക്തമായ മഴ",
-        "heavy_rain": "ശക്തമായ മഴ", "severe_heat": "കടുത്ത ചൂട്",
-        "heatwave": "ഉഷ്ണതരംഗം", "coldwave": "ശീതതരംഗം",
-        "damaging_wind": "നാശനഷ്ടമുണ്ടാക്കുന്ന ശക്തമായ കാറ്റ്", "high_wind": "ശക്തമായ കാറ്റ്",
-    },
-}
-
-
 def ask_weathergpt_backend(question: str, city: str, language: str):
-    """Send the user's question to the real WeatherGPT FastAPI backend."""
+    """Send the user's question to the WeatherGPT FastAPI backend."""
     payload = {
         "message": question,
         "location": city,
         "language": BACKEND_LANGUAGE_CODES.get(language, "en"),
     }
-
     try:
-        response = requests.post(
-            f"{BACKEND_URL}/chat",
-            json=payload,
-            timeout=180,
-        )
+        response = requests.post(f"{BACKEND_URL}/chat", json=payload, timeout=180)
         response.raise_for_status()
         return response.json()
     except requests.RequestException as exc:
@@ -718,85 +611,98 @@ def ask_weathergpt_backend(question: str, city: str, language: str):
 
 
 def _backend_text(language, key):
-    return BACKEND_DETAIL_LABELS.get(
-        language,
-        BACKEND_DETAIL_LABELS["English"],
-    ).get(key, key)
+    return BACKEND_DETAIL_LABELS.get(language, BACKEND_DETAIL_LABELS["English"]).get(key, key)
 
 
 def _backend_value(language, value):
     if value is None:
         return ""
     key = str(value).strip().lower()
-    return BACKEND_DETAIL_LABELS.get(
-        language,
-        BACKEND_DETAIL_LABELS["English"],
-    ).get(key, value)
+    return BACKEND_DETAIL_LABELS.get(language, BACKEND_DETAIL_LABELS["English"]).get(key, value)
 
 
-def _translate_backend_free_text(text, language):
+def render_backend_reply(result: dict, language: str, city: str, t: dict):
     """
-    Translate backend free-text fields through the same IndicTrans2
-    service used by the FastAPI backend. The UI only needs this for
-    structured risk/advisory text; the main reply is already translated.
+    Render one backend reply *inside its own chat bubble*: the text answer,
+    followed by compact inline cards for weather / risk / advisory context
+    if the backend returned them. This is what keeps each answer visually
+    self-contained instead of dumping details below the whole conversation.
     """
-    if not text or language == "English":
-        return text
+    if "error" in result:
+        st.error(t["backend_unavailable"])
+        return
 
-    try:
-        from pathlib import Path as _Path
-        import sys as _sys
+    st.write(result.get("reply", t["weather_error"]))
 
-        project_root = _Path(__file__).resolve().parent
-        if str(project_root) not in _sys.path:
-            _sys.path.insert(0, str(project_root))
+    weather = result.get("weather") or {}
+    risk = result.get("risk") or {}
+    advisory = result.get("advisory")
 
-        from translation_service import translation_service as _ts
-        return _ts.translate_from_english(
-            text,
-            BACKEND_LANGUAGE_CODES.get(language, "en"),
+    if weather:
+        st.markdown(
+            f"""
+            <div class="bubble-card bubble-card-weather">
+                <div class="bubble-card-title"><span class="bubble-icon">🌦️</span> {escape(_backend_text(language, 'details'))}</div>
+                <div class="bubble-row">
+                    <span class="bubble-item"><span class="bubble-item-emoji">📍</span><b>{escape(_backend_text(language, 'location'))}:</b> {escape(str(weather.get('location', city)))}</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">📅</span><b>{escape(_backend_text(language, 'date'))}:</b> {escape(str(weather.get('date', 'N/A')))}</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">🌡️</span><b>{escape(_backend_text(language, 'temperature'))}:</b> {safe_float(weather.get('temp_min_c')):.1f}°C – {safe_float(weather.get('temp_max_c')):.1f}°C</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">☁️</span><b>{escape(_backend_text(language, 'condition'))}:</b> {escape(str(weather.get('condition', t['unknown'])))}</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">🌧️</span><b>{escape(_backend_text(language, 'rainfall'))}:</b> {safe_float(weather.get('rainfall_mm')):.1f} mm</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">🌦️</span><b>{escape(_backend_text(language, 'precip_probability'))}:</b> {safe_float(weather.get('precipitation_probability_pct')):.0f}%</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">💧</span><b>{escape(_backend_text(language, 'humidity'))}:</b> {safe_float(weather.get('humidity_pct')):.0f}%</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">💨</span><b>{escape(_backend_text(language, 'wind'))}:</b> {safe_float(weather.get('wind_kmph')):.1f} km/h</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
-    except Exception:
-        return text
 
+    if risk:
+        hazard = escape(str(_backend_value(language, risk.get("hazard", "none"))))
+        level_raw = str(risk.get("level", "low")).strip().lower()
+        level_display = escape(str(_backend_value(language, risk.get("level", "low"))))
+        pill_class = level_raw if level_raw in {"low", "moderate", "high", "critical"} else "none"
+        reason = escape(str(risk.get("reason", "")))
+        action = escape(str(risk.get("recommended_action", "")))
+        st.markdown(
+            f"""
+            <div class="bubble-card bubble-card-risk">
+                <div class="bubble-card-title"><span class="bubble-icon">⚠️</span> {escape(_backend_text(language, 'risk'))}</div>
+                <div class="bubble-row">
+                    <span class="bubble-item"><span class="bubble-item-emoji">🚨</span><b>{escape(_backend_text(language, 'hazard'))}:</b> {hazard}</span>
+                    <span class="bubble-pill bubble-pill-{pill_class}">{escape(_backend_text(language, 'level'))}: {level_display}</span>
+                </div>
+                <div class="bubble-row" style="margin-top:8px;">
+                    <span class="bubble-item"><span class="bubble-item-emoji">📝</span><b>{escape(_backend_text(language, 'reason'))}:</b> {reason}</span>
+                </div>
+                <div class="bubble-row" style="margin-top:4px;">
+                    <span class="bubble-item"><span class="bubble-item-emoji">✅</span><b>{escape(_backend_text(language, 'action'))}:</b> {action}</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-def answer_weather_question(
-    question: str,
-    t: dict,
-    current_temp: float,
-    rain_chance: int,
-    humidity: float,
-    wind_speed: float,
-    condition: str,
-    symbol: str,
-    location: dict,
-) -> str:
-    """Return a small rule-based weather response."""
-    q = (question or "").casefold().strip()
-
-    if any(word.casefold() in q for word in RAIN_KEYWORDS):
-        verdict = t["carry_umbrella"] if rain_chance >= 50 else t["no_umbrella"]
-        return f"{verdict} {t['rain_chance']} **{rain_chance}%**."
-
-    if any(word.casefold() in q for word in HOT_KEYWORDS):
-        if current_temp >= 35:
-            return t["hot"]
-        if current_temp >= 30:
-            return t["warm"]
-        return t["comfortable"]
-
-    if any(word.casefold() in q for word in OUTDOOR_KEYWORDS):
-        if rain_chance < 30 and current_temp < 35:
-            return f"{t['good_outdoor']} {t['rain_chance']} {rain_chance}%."
-        return f"{t['outdoor_warning']} {t['rain_chance']} {rain_chance}%."
-
-    return (
-        f"{t['weather_update']}\n\n"
-        f"{t['temperature']}: **{current_temp:.1f}{symbol}**\n\n"
-        f"{t['condition']}: **{condition}**\n\n"
-        f"{t['humidity']}: **{humidity:.0f}%**\n\n"
-        f"{t['wind']}: **{wind_speed:.1f} km/h**"
-    )
+    if advisory:
+        crop = escape(str(advisory.get("crop", "")))
+        adv_hazard = escape(str(_backend_value(language, advisory.get("hazard", ""))))
+        recommendation = escape(str(advisory.get("recommendation", "")))
+        st.markdown(
+            f"""
+            <div class="bubble-card bubble-card-advisory">
+                <div class="bubble-card-title"><span class="bubble-icon">🌾</span> {escape(_backend_text(language, 'advisory'))}</div>
+                <div class="bubble-row">
+                    <span class="bubble-item"><span class="bubble-item-emoji">🌱</span><b>{escape(_backend_text(language, 'crop'))}:</b> {crop}</span>
+                    <span class="bubble-item"><span class="bubble-item-emoji">⚠️</span><b>{escape(_backend_text(language, 'hazard'))}:</b> {adv_hazard}</span>
+                </div>
+                <div class="bubble-row" style="margin-top:8px;">
+                    <span class="bubble-item"><span class="bubble-item-emoji">💡</span><b>{escape(_backend_text(language, 'recommendation'))}:</b> {recommendation}</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 # =============================================================
@@ -806,8 +712,8 @@ def answer_weather_question(
 if "language" not in st.session_state:
     st.session_state.language = "English"
 
-if "last_question" not in st.session_state:
-    st.session_state.last_question = None
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []  # list of {"question": str, "backend_result": dict}
 
 
 # =============================================================
@@ -843,15 +749,10 @@ with st.sidebar:
     st.divider()
 
     city = st.text_input(
-        t["search_location"],
-        value="Hyderabad",
-        placeholder=t["enter_city"],
+        t["search_location"], value="Hyderabad", placeholder=t["enter_city"],
     ).strip()
 
-    unit = st.selectbox(
-        t["temperature"],
-        [t["celsius"], t["fahrenheit"]],
-    )
+    unit = st.selectbox(t["temperature"], [t["celsius"], t["fahrenheit"]])
 
     st.divider()
     st.caption(t["hackathon"])
@@ -859,7 +760,9 @@ with st.sidebar:
 
 
 # =============================================================
-# FETCH LOCATION + WEATHER
+# FETCH LOCATION + WEATHER + COMPUTE EVERYTHING UP FRONT
+# (computed above the chat UI so the reply has data ready immediately,
+#  and everything below the chat box naturally renders after it)
 # =============================================================
 
 with st.spinner(t["loading_weather"]):
@@ -887,59 +790,55 @@ daily_rain_raw = daily.get("precipitation_probability_max") or []
 daily_wind_raw = daily.get("wind_speed_10m_max") or []
 
 forecast_count = min(
-    7,
-    len(daily_times),
-    len(daily_codes),
-    len(daily_highs_raw),
-    len(daily_lows_raw),
-    len(daily_rain_raw),
-    len(daily_wind_raw),
+    7, len(daily_times), len(daily_codes), len(daily_highs_raw),
+    len(daily_lows_raw), len(daily_rain_raw), len(daily_wind_raw),
 )
 
 if forecast_count == 0:
     st.error(t["weather_error"])
     st.stop()
 
-
-# =============================================================
-# TEMPERATURE UNIT CONVERSION
-# =============================================================
-
 unit_is_fahrenheit = unit == t["fahrenheit"]
 symbol = "°F" if unit_is_fahrenheit else "°C"
 
-current_temp = convert_temperature(
-    current.get("temperature_2m"),
-    unit_is_fahrenheit,
-)
-feels_like = convert_temperature(
-    current.get("apparent_temperature"),
-    unit_is_fahrenheit,
-)
+current_temp = convert_temperature(current.get("temperature_2m"), unit_is_fahrenheit)
+feels_like = convert_temperature(current.get("apparent_temperature"), unit_is_fahrenheit)
 
-highs = [
-    convert_temperature(value, unit_is_fahrenheit)
-    for value in daily_highs_raw[:forecast_count]
-]
-lows = [
-    convert_temperature(value, unit_is_fahrenheit)
-    for value in daily_lows_raw[:forecast_count]
-]
+highs = [convert_temperature(v, unit_is_fahrenheit) for v in daily_highs_raw[:forecast_count]]
+lows = [convert_temperature(v, unit_is_fahrenheit) for v in daily_lows_raw[:forecast_count]]
+
+current_code = safe_int(current.get("weather_code"))
+icon, condition = weather_description(current_code, language)
+
+current_humidity = safe_float(current.get("relative_humidity_2m"))
+current_wind = safe_float(current.get("wind_speed_10m"))
+current_precipitation = safe_float(current.get("precipitation"))
+current_pressure = safe_float(current.get("surface_pressure"))
+
+rain_chance_today = safe_int(daily_rain_raw[0])
+
+location_name = escape(location["name"])
+country_name = escape(location["country"])
 
 
 # =============================================================
-# TOP SECTION — TITLE + CHAT INPUT
+# TOP SECTION — CENTERED TITLE, CHATBOT CENTERED + WIDER BELOW IT
 # =============================================================
 
-title_col, chatbot_col = st.columns([5, 3])
+st.markdown(
+    f"""
+    <div class="centered-header">
+        <h1>{escape(t["main_title"])}</h1>
+        <p>{escape(t["main_subtitle"])}</p>
+        <p>📍 {location_name}, {country_name}</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-with title_col:
-    st.title(t["main_title"])
-    st.write(t["main_subtitle"])
-
-    location_name = escape(location["name"])
-    country_name = escape(location["country"])
-    st.caption(f"📍 {location_name}, {country_name}")
+# Wider centered column for the chatbot — narrow gutters on each side
+# instead of a half-width side column, so it fills more of the screen.
+_, chatbot_col, _ = st.columns([1, 10, 1])
 
 with chatbot_col:
     st.markdown(
@@ -952,41 +851,42 @@ with chatbot_col:
         unsafe_allow_html=True,
     )
 
-    chat_col, voice_col = st.columns([5, 1])
+    chat_col, voice_col = st.columns([6, 1])
 
     with chat_col:
         question = st.chat_input(t["chat_placeholder"])
 
     with voice_col:
-        # audio_input was introduced in newer Streamlit releases.
-        # Keep the app usable on older installations instead of crashing.
         if hasattr(st, "audio_input"):
-            audio = st.audio_input(
-                "🎙️",
-                label_visibility="collapsed",
-            )
+            audio = st.audio_input("🎙️", label_visibility="collapsed")
         else:
             audio = None
             st.caption("🎙️")
 
-if audio:
-    st.info(t["voice_received"])
+    if audio:
+        st.info(t["voice_received"])
 
-if question:
-    st.session_state.last_question = question
+    if question:
+        backend_result = ask_weathergpt_backend(question, city, language)
+        st.session_state.chat_history.append(
+            {"question": question, "backend_result": backend_result}
+        )
+
+    # Render the conversation right here, directly under the input box —
+    # this keeps replies "attached" to the chat box instead of falling to
+    # the bottom of the page after the forecast section. Each assistant
+    # bubble carries its own weather / risk / advisory cards inline.
+    if st.session_state.chat_history:
+        with st.container(height=500):
+            for entry in st.session_state.chat_history:
+                st.chat_message("user").write(entry["question"])
+                with st.chat_message("assistant"):
+                    render_backend_reply(entry["backend_result"], language, city, t)
 
 
 # =============================================================
-# CURRENT WEATHER
+# CURRENT WEATHER  (renders below the chat box, pushed down naturally)
 # =============================================================
-
-current_code = safe_int(current.get("weather_code"))
-icon, condition = weather_description(current_code, language)
-
-current_humidity = safe_float(current.get("relative_humidity_2m"))
-current_wind = safe_float(current.get("wind_speed_10m"))
-current_precipitation = safe_float(current.get("precipitation"))
-current_pressure = safe_float(current.get("surface_pressure"))
 
 with st.container(border=True):
     st.subheader(f"📍 {location_name}, {country_name}")
@@ -1029,36 +929,22 @@ st.subheader(t["forecast"])
 
 forecast_columns = st.columns(forecast_count)
 try:
-    first_forecast_date = datetime.strptime(
-        daily_times[0],
-        "%Y-%m-%d",
-    ).date()
+    first_forecast_date = datetime.strptime(daily_times[0], "%Y-%m-%d").date()
 except (TypeError, ValueError):
     st.error(t["weather_error"])
     st.stop()
 
 for i, col in enumerate(forecast_columns):
-
-    forecast_date = datetime.strptime(
-        daily_times[i],
-        "%Y-%m-%d",
-    ).date()
+    forecast_date = datetime.strptime(daily_times[i], "%Y-%m-%d").date()
 
     if forecast_date == first_forecast_date:
         day = t["today"]
     else:
         english_day = forecast_date.strftime("%A")
-        day = DAY_TRANSLATIONS[language].get(
-            english_day,
-            english_day,
-        )
+        day = DAY_TRANSLATIONS[language].get(english_day, english_day)
 
     formatted_date = forecast_date.strftime("%d %b %Y")
-
-    day_icon, day_condition = weather_description(
-        daily_codes[i],
-        language,
-    )
+    day_icon, day_condition = weather_description(daily_codes[i], language)
 
     day_high = safe_float(highs[i])
     day_low = safe_float(lows[i])
@@ -1066,163 +952,18 @@ for i, col in enumerate(forecast_columns):
     day_wind = safe_float(daily_wind_raw[i])
 
     with col:
-
-        # Use Streamlit's native container
         with st.container(border=True):
-
-            st.markdown(
-                f"### {day}"
-            )
-
+            st.markdown(f"### {day}")
             st.caption(formatted_date)
-
             st.markdown(
                 f"<div class='forecast-icon'>{escape(day_icon)}</div>",
                 unsafe_allow_html=True,
             )
-
             st.write(day_condition)
-
-            st.markdown(
-                f"**{day_high:.1f}{symbol}**"
-            )
-
-            st.caption(
-                f"{t['todays_low']}: {day_low:.1f}{symbol}"
-            )
-
-            st.write(
-                f"☔ {t['rain']}: {day_rain}%"
-            )
-
-            st.write(
-                f"💨 {t['wind']}: {day_wind:.1f} km/h"
-            )
-
-
-# =============================================================
-# CHATBOT RESPONSE
-# =============================================================
-
-if st.session_state.last_question:
-    st.write("")
-    st.chat_message("user").write(st.session_state.last_question)
-
-    backend_result = ask_weathergpt_backend(
-        st.session_state.last_question,
-        city,
-        language,
-    )
-
-    with st.chat_message("assistant"):
-        if "error" in backend_result:
-            st.error(
-                "❌ " + (
-                    "WeatherGPT backend is unavailable. "
-                    "Please make sure the FastAPI server is running."
-                    if language == "English"
-                    else t["weather_error"]
-                )
-            )
-        else:
-            # Main AI reply is already translated by the backend.
-            st.write(
-                backend_result.get(
-                    "reply",
-                    t["weather_error"],
-                )
-            )
-
-            backend_weather = backend_result.get("weather") or {}
-            backend_risk = backend_result.get("risk") or {}
-            backend_advisory = backend_result.get("advisory")
-
-            if backend_weather:
-                with st.expander(_backend_text(language, "details")):
-                    st.write(
-                        f"**{_backend_text(language, 'location')}:** "
-                        f"{backend_weather.get('location', city)}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'date')}:** "
-                        f"{backend_weather.get('date', 'N/A')}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'temperature')}:** "
-                        f"{backend_weather.get('temp_min_c', 0):.1f}°C – "
-                        f"{backend_weather.get('temp_max_c', 0):.1f}°C"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'rainfall')}:** "
-                        f"{backend_weather.get('rainfall_mm', 0):.1f} mm"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'precip_probability')}:** "
-                        f"{backend_weather.get('precipitation_probability_pct', 0):.0f}%"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'humidity')}:** "
-                        f"{backend_weather.get('humidity_pct', 0):.0f}%"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'wind')}:** "
-                        f"{backend_weather.get('wind_kmph', 0):.1f} km/h"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'condition')}:** "
-                        f"{backend_weather.get('condition', 'Unknown')}"
-                    )
-
-            if backend_risk:
-                with st.expander(_backend_text(language, "risk")):
-                    hazard = backend_risk.get("hazard", "none")
-                    level = backend_risk.get("level", "low")
-
-                    reason = _translate_backend_free_text(
-                        backend_risk.get("reason", ""),
-                        language,
-                    )
-                    action = _translate_backend_free_text(
-                        backend_risk.get("recommended_action", ""),
-                        language,
-                    )
-
-                    st.write(
-                        f"**{_backend_text(language, 'hazard')}:** "
-                        f"{_backend_value(language, hazard)}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'level')}:** "
-                        f"{_backend_value(language, level)}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'reason')}:** "
-                        f"{reason}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'action')}:** "
-                        f"{action}"
-                    )
-
-            if backend_advisory:
-                with st.expander(_backend_text(language, "advisory")):
-                    advisory_recommendation = _translate_backend_free_text(
-                        backend_advisory.get("recommendation", ""),
-                        language,
-                    )
-
-                    st.write(
-                        f"**{_backend_text(language, 'crop')}:** "
-                        f"{backend_advisory.get('crop', '')}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'hazard')}:** "
-                        f"{_backend_value(language, backend_advisory.get('hazard', ''))}"
-                    )
-                    st.write(
-                        f"**{_backend_text(language, 'recommendation')}:** "
-                        f"{advisory_recommendation}"
-                    )
+            st.markdown(f"**{day_high:.1f}{symbol}**")
+            st.caption(f"{t['todays_low']}: {day_low:.1f}{symbol}")
+            st.write(f"☔ {t['rain']}: {day_rain}%")
+            st.write(f"💨 {t['wind']}: {day_wind:.1f} km/h")
 
 
 # =============================================================
@@ -1231,14 +972,3 @@ if st.session_state.last_question:
 
 st.divider()
 st.caption(t["footer"])
-
-
-# =============================================================
-# DEVELOPMENT VALIDATION
-# =============================================================
-
-# This file is intentionally kept as a normal Streamlit script.
-# Run:
-#     python -m py_compile weathergpt_app_patched.py
-# then:
-#     streamlit run Frontend_UI_patched.py

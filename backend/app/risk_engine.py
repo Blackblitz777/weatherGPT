@@ -1,4 +1,4 @@
-from app.config import (
+from .config import (
     HEAVY_RAIN_MM,
     VERY_HEAVY_RAIN_MM,
     EXTREME_RAIN_MM,
@@ -8,7 +8,7 @@ from app.config import (
     HIGH_WIND_KMPH,
     DAMAGING_WIND_KMPH,
 )
-from app.models import RiskAssessment, WeatherData
+from .models import RiskAssessment, WeatherData
 
 
 def assess_risk(weather: WeatherData) -> RiskAssessment:

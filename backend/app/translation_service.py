@@ -1,13 +1,3 @@
-from pathlib import Path
-import sys
-
-# Allow the backend to import the translation modules
-# located in the project root.
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
 from translation.indic_to_english import IndicToEnglishTranslator
 from translation.english_to_indic import EnglishToIndicTranslator
 
@@ -75,6 +65,22 @@ class TranslationService:
             text,
             LANGUAGE_CODES[language]
         )
+    def translate_batch_from_english(self, texts, language):
+
+        language = language.lower().strip()
+
+        if language == "en":
+            return texts
+
+        if language not in LANGUAGE_CODES:
+            raise ValueError(f"Unsupported language: {language}")
+
+        self._load_english_to_indic()
+
+        return self.english_to_indic.translate_batch(
+            texts,
+            LANGUAGE_CODES[language]
+    )
 
     def translate(self, text, source_language, target_language):
         source_language = source_language.lower().strip()

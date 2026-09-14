@@ -3,15 +3,21 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-LLM_MODEL = os.getenv("LLM_MODEL", "claude-sonnet-4-6")
+# Load the backend environment file independently of the process working
+# directory, while still allowing explicitly exported variables to win.
+load_dotenv(BASE_DIR / ".env")
 
-WEATHER_PROVIDER = os.getenv("WEATHER_PROVIDER", "mock")
-TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "stub")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+
+# Backward-compatible aliases for callers that use the generic names.
+LLM_API_KEY = GROQ_API_KEY
+LLM_MODEL = GROQ_MODEL
+
+WEATHER_PROVIDER = os.getenv("WEATHER_PROVIDER", "open-meteo")
+TRANSLATION_PROVIDER = os.getenv("TRANSLATION_PROVIDER", "indictrans2")
 
 SQLITE_PATH = os.getenv(
     "SQLITE_PATH",

@@ -6,7 +6,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
-
+*_backup.py
 .ipynb_checkpoints/
 .pytest_cache/
 
@@ -21,4 +21,5 @@ __pycache__/
 *.ckpt
 *.onnx
 *.bin
+!backend/data/chroma/**/*.bin
 *.safetensors

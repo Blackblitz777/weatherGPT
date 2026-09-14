@@ -28,16 +28,26 @@ class EnglishToIndicTranslator:
 
     def translate(self, text, target_language):
 
+        return self.translate_batch(
+            [text],
+            target_language
+        )[0]
+
+    def translate_batch(self, texts, target_language):
+
+        if not texts:
+            return []
+
         source_language = "eng_Latn"
 
-        # Preprocess the English input
+        # Preprocess the complete batch
         batch = self.processor.preprocess_batch(
-            [text],
+            texts,
             src_lang=source_language,
             tgt_lang=target_language
         )
 
-        # Tokenize
+        # Tokenize complete batch
         inputs = self.tokenizer(
             batch,
             truncation=True,
@@ -46,7 +56,7 @@ class EnglishToIndicTranslator:
             return_attention_mask=True
         )
 
-        # Generate translation
+        # Generate all translations in one model call
         with torch.no_grad():
             generated_tokens = self.model.generate(
                 **inputs,
@@ -57,34 +67,36 @@ class EnglishToIndicTranslator:
                 num_return_sequences=1
             )
 
-        # Convert tokens to text
+        # Decode
         generated_tokens = self.tokenizer.batch_decode(
             generated_tokens,
             skip_special_tokens=True
         )
 
-        # Postprocess
+        # Postprocess complete batch
         translations = self.processor.postprocess_batch(
             generated_tokens,
             lang=target_language
         )
 
-        return translations[0]
+        return translations
 
 
 if __name__ == "__main__":
 
     translator = EnglishToIndicTranslator()
 
-    text = "Is it going to rain in Hyderabad tomorrow?"
+    texts = [
+        "Today the weather is warm.",
+        "There is a high chance of rain.",
+        "Continue normal activities."
+    ]
 
-    result = translator.translate(
-        text,
-        "tel_Telu"
+    results = translator.translate_batch(
+        texts,
+        "hin_Deva"
     )
 
-    print("\nEnglish:")
-    print(text)
-
-    print("\nTelugu:")
-    print(result)
+    for original, translated in zip(texts, results):
+        print("\nEnglish:", original)
+        print("Hindi:", translated)

@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import requests
 
-from app.models import WeatherData
+from .models import WeatherData
 
 
 HYDERABAD_LAT = 17.3850
@@ -11,13 +11,18 @@ HYDERABAD_LON = 78.4867
 
 def _get_coordinates(location: str):
 
+    location = (location or "").strip()
+
+    if not location:
+        raise ValueError("No location was provided.")
+
     response = requests.get(
         "https://geocoding-api.open-meteo.com/v1/search",
         params={
             "name": location,
             "count": 1,
             "language": "en",
-            "format": "json"
+            "format": "json",
         },
         timeout=10,
     )
@@ -25,7 +30,6 @@ def _get_coordinates(location: str):
     response.raise_for_status()
 
     data = response.json()
-
     results = data.get("results", [])
 
     if not results:
@@ -35,7 +39,7 @@ def _get_coordinates(location: str):
 
     return (
         results[0]["latitude"],
-        results[0]["longitude"]
+        results[0]["longitude"],
     )
 
 
@@ -83,7 +87,6 @@ def get_forecast(location: str, days: int = 3):
         params={
             "latitude": latitude,
             "longitude": longitude,
-
             "daily": ",".join([
                 "temperature_2m_max",
                 "temperature_2m_min",
@@ -94,19 +97,14 @@ def get_forecast(location: str, days: int = 3):
                 "wind_speed_10m_max",
                 "relative_humidity_2m_mean",
             ]),
-
             "timezone": "auto",
-
             "forecast_days": days,
         },
-
         timeout=10,
     )
 
     response.raise_for_status()
-
     data = response.json()
-
     daily = data["daily"]
 
     results = []
@@ -118,41 +116,23 @@ def get_forecast(location: str, days: int = 3):
             [0] * len(daily["time"])
         )[i]
 
+        # Confidence decreases with forecast distance — day 0 (today) is most
+        # reliable, accuracy genuinely degrades further out. Simple, explainable
+        # heuristic rather than a fixed number pretending every day is equally certain.
+        confidence = round(max(0.6, 0.95 - (i * 0.08)), 2)
+
         weather = WeatherData(
-
             location=location,
-
             date=day,
-
-            temp_min_c=float(
-                daily["temperature_2m_min"][i]
-            ),
-
-            temp_max_c=float(
-                daily["temperature_2m_max"][i]
-            ),
-
-            rainfall_mm=float(
-   		 daily["precipitation_sum"][i]
-	    ),
-
-	    precipitation_probability_pct=float(
-   		 daily["precipitation_probability_max"][i]
-	    ),
-
+            temp_min_c=float(daily["temperature_2m_min"][i]),
+            temp_max_c=float(daily["temperature_2m_max"][i]),
+            rainfall_mm=float(daily["precipitation_sum"][i]),
+            precipitation_probability_pct=float(daily["precipitation_probability_max"][i]),
             humidity_pct=float(humidity),
-
-            wind_kmph=float(
-                daily["wind_speed_10m_max"][i]
-            ),
-
-            condition=_weather_code_to_condition(
-                int(daily["weather_code"][i])
-            ),
-
+            wind_kmph=float(daily["wind_speed_10m_max"][i]),
+            condition=_weather_code_to_condition(int(daily["weather_code"][i])),
             source="Open-Meteo",
-
-            confidence=0.90,
+            confidence=confidence,
         )
 
         results.append(weather)

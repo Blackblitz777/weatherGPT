@@ -1,36 +1,32 @@
+import time
 from fastapi import FastAPI, HTTPException
+from nlp.query_parser import WeatherQueryParser
+from .groq_parser import parse_query
 
-from app.models import ChatRequest, ChatResponse
-from app.weather_service import (
+from .models import ChatRequest, ChatResponse
+from .weather_service import (
     get_current_weather,
     get_forecast,
 )
-from app.risk_engine import assess_risk
-from app.database import (
+from .risk_engine import assess_risk
+from .database import (
     init_db,
     get_advisory,
     list_known_crops,
     log_query,
     get_query_logs,
 )
-from app.rag_engine import retrieve_context
-from app.llm_service import generate_response
-from app.translation_service import (
+from .rag_engine import retrieve_context
+from .llm_service import (
+    generate_response,
+    generate_crop_advisory,
+)
+from .translation_service import (
     translation_service,
     detect_language,
 )
 
-# Import NLP parser from project root
-import sys
-from pathlib import Path
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from nlp.query_parser import WeatherQueryParser
-
+parser = WeatherQueryParser()
 
 app = FastAPI(
     title="WeatherGPT",
@@ -43,14 +39,23 @@ app = FastAPI(
 # STARTUP
 # ---------------------------------------------------------
 
+
 @app.on_event("startup")
 def startup():
     init_db()
+
+    print("Loading translation models...")
+
+    translation_service._load_indic_to_english()
+    translation_service._load_english_to_indic()
+
+    print("All translation models loaded successfully!")
 
 
 # ---------------------------------------------------------
 # BASIC ENDPOINTS
 # ---------------------------------------------------------
+
 
 @app.get("/")
 def root():
@@ -71,6 +76,7 @@ def health():
 # ---------------------------------------------------------
 # LANGUAGE ENDPOINT
 # ---------------------------------------------------------
+
 
 @app.get("/languages")
 def languages():
@@ -96,6 +102,7 @@ def languages():
 # CROP ENDPOINTS
 # ---------------------------------------------------------
 
+
 @app.get("/crops")
 def crops():
     return {
@@ -114,10 +121,7 @@ def advisory(crop: str, hazard: str):
     if result is None:
         raise HTTPException(
             status_code=404,
-            detail=(
-                f"No advisory found for crop '{crop}' "
-                f"and hazard '{hazard}'."
-            ),
+            detail=(f"No advisory found for crop '{crop}' " f"and hazard '{hazard}'."),
         )
 
     return result
@@ -126,6 +130,7 @@ def advisory(crop: str, hazard: str):
 # ---------------------------------------------------------
 # LOGGING ENDPOINT
 # ---------------------------------------------------------
+
 
 @app.get("/logs")
 def logs(limit: int = 50):
@@ -145,6 +150,7 @@ def logs(limit: int = 50):
 # FORECAST ENDPOINT
 # ---------------------------------------------------------
 
+
 @app.get("/forecast/{location}")
 def forecast(
     location: str,
@@ -163,6 +169,12 @@ def forecast(
             days,
         )
 
+    except ValueError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Could not find weather data for location '{location}'.",
+        )
+
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -174,22 +186,35 @@ def forecast(
 # ALERT ENDPOINT
 # ---------------------------------------------------------
 
+
 @app.get("/alert/{location}")
 def alert(location: str):
 
     try:
+        t0 = time.perf_counter()
         weather = get_current_weather(
             location
         )
+        print(f"⏱ Weather: {time.perf_counter() - t0:.2f}s")
+        
+        t0 = time.perf_counter()
 
         risk = assess_risk(
             weather
         )
 
+        print(f"⏱ Risk: {time.perf_counter() - t0:.2f}s")
+
         return {
             "location": location,
             "risk": risk,
         }
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Could not find weather data for location '{location}'.",
+        )
 
     except Exception as e:
         raise HTTPException(
@@ -201,6 +226,7 @@ def alert(location: str):
 # ---------------------------------------------------------
 # CHAT ENDPOINT
 # ---------------------------------------------------------
+
 
 @app.post(
     "/chat",
@@ -215,12 +241,9 @@ def chat(request: ChatRequest):
     language = request.language
 
     if not language or language == "auto":
-        language = detect_language(
-            request.message
-        )
+        language = detect_language(request.message)
 
     language = language.lower().strip()
-
 
     # -----------------------------------------------------
     # 2. Translate user query to English
@@ -228,38 +251,36 @@ def chat(request: ChatRequest):
 
     try:
 
-        english_query = (
-            translation_service.translate_to_english(
-                request.message,
-                language,
-            )
+        english_query = translation_service.translate_to_english(
+            request.message,
+            language,
         )
 
     except Exception as e:
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                f"Input translation failed: {str(e)}"
-            ),
+            detail=(f"Input translation failed: {str(e)}"),
         )
 
-
     # -----------------------------------------------------
-    # 3. Parse weather query
+    # 3. Understand user query
     # -----------------------------------------------------
 
-    parser = WeatherQueryParser()
+    # Primary query understanding using Groq GPT-OSS-120B.
+    try:
+        parsed_query = parse_query(english_query)
+        print(
+            f"Groq parsed query: {parsed_query}"
+        )
+    except Exception as e:
+        print(f"Warning: Groq parser failed: {e}")
+        print("Falling back to WeatherQueryParser.")
+        parsed_query = parser.parse(english_query)
+        
+        
 
-    parsed_query = parser.parse(
-        english_query
-    )
-
-    target_date = parsed_query[
-        "date"
-    ]
-
-
+    target_date = parsed_query.get("date") or "today"
     # -----------------------------------------------------
     # 4. Get weather for requested date
     # -----------------------------------------------------
@@ -271,60 +292,89 @@ def chat(request: ChatRequest):
             target_date,
         )
 
+    except ValueError as e:
+
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Could not find weather data for location "
+                f"'{request.location}'. Please check the spelling or try "
+                f"a nearby major city."
+            ),
+        )
+
     except Exception as e:
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                f"Weather data retrieval failed: {str(e)}"
-            ),
+            detail=(f"Weather data retrieval failed: {str(e)}"),
         )
-
 
     # -----------------------------------------------------
     # 5. Assess weather risk
     # -----------------------------------------------------
 
-    risk = assess_risk(
-        weather
-    )
-
+    risk = assess_risk(weather)
 
     # -----------------------------------------------------
-    # 6. Get crop advisory
+    # 6. Retrieve RAG knowledge
     # -----------------------------------------------------
 
-    advisory_result = None
+    rag_query = f"{english_query} {risk.hazard}"
 
-    if request.crop:
-
-        advisory_result = get_advisory(
-            request.crop,
-            risk.hazard,
-        )
-
-
-    # -----------------------------------------------------
-    # 7. Retrieve RAG knowledge
-    # -----------------------------------------------------
-
-    rag_query = (
-        f"{english_query} "
-        f"{risk.hazard}"
-    )
-
+    t0 = time.perf_counter()
     rag_context = retrieve_context(
         rag_query,
         n_results=3,
     )
+    print(f"⏱ RAG: {time.perf_counter() - t0:.2f}s")
 
+    # -----------------------------------------------------
+    # 7. Get crop advisory
+    # -----------------------------------------------------
+
+    advisory_crop = request.crop or parsed_query.get("crop")
+    advisory_hazard = parsed_query.get("hazard") or risk.hazard
+
+    advisory_result = None
+    advisory_source = None
+
+    if advisory_crop:
+
+        # First try the curated advisory database.
+        advisory_result = get_advisory(
+            advisory_crop,
+            advisory_hazard,
+        )
+
+        if advisory_result is not None:
+            advisory_source = "WeatherGPT Crop Advisory Database"
+
+        else:
+            # No database match -> generate advisory using the LLM.
+            try:
+                advisory_result = generate_crop_advisory(
+                    crop=advisory_crop,
+                    hazard=advisory_hazard,
+                    weather=weather,
+                    risk=risk,
+                    rag_context=rag_context,
+                )
+
+                advisory_source = "WeatherGPT AI Crop Advisory"
+
+            except Exception as e:
+                print(
+                    f"Warning: generic crop advisory failed: {e}"
+                )
+                advisory_result = None
 
     # -----------------------------------------------------
     # 8. Generate grounded LLM response
     # -----------------------------------------------------
 
     try:
-
+        t0 = time.perf_counter()
         english_reply = generate_response(
             english_query,
             weather,
@@ -332,132 +382,22 @@ def chat(request: ChatRequest):
             advisory_result,
             rag_context,
         )
+        print(f"⏱ Groq: {time.perf_counter() - t0:.2f}s")
 
     except Exception as e:
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                f"AI response generation failed: {str(e)}"
-            ),
+            detail=(f"AI response generation failed: {str(e)}"),
         )
 
-
     # -----------------------------------------------------
-    # 9. Translate main response
-    # -----------------------------------------------------
-
-    try:
-
-        final_reply = (
-            translation_service.translate_from_english(
-                english_reply,
-                language,
-            )
-        )
-
-    except Exception as e:
-
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"Output translation failed: {str(e)}"
-            ),
-        )
-
-
-    # -----------------------------------------------------
-    # 10. Translate structured output
+    # 9. Translate all output fields in one batch
     # -----------------------------------------------------
 
     localized_weather = weather
     localized_risk = risk
     localized_advisory = advisory_result
-
-    if language != "en":
-
-        try:
-
-            # Translate weather condition
-            localized_condition = (
-                translation_service.translate_from_english(
-                    weather.condition,
-                    language,
-                )
-            )
-
-            localized_weather = weather.model_copy(
-                update={
-                    "condition": localized_condition,
-                }
-            )
-
-
-            # Translate risk reason and action
-            localized_risk = risk.model_copy(
-                update={
-                    "reason": (
-                        translation_service.translate_from_english(
-                            risk.reason,
-                            language,
-                        )
-                    ),
-                    "recommended_action": (
-                        translation_service.translate_from_english(
-                            risk.recommended_action,
-                            language,
-                        )
-                    ),
-                }
-            )
-
-
-            # Translate crop recommendation
-            if advisory_result:
-
-                localized_advisory = (
-                    advisory_result.model_copy(
-                        update={
-                            "recommendation": (
-                                translation_service.translate_from_english(
-                                    advisory_result.recommendation,
-                                    language,
-                                )
-                            ),
-                        }
-                    )
-                )
-
-        except Exception as e:
-
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    f"Structured output translation failed: {str(e)}"
-                ),
-            )
-
-
-    # -----------------------------------------------------
-    # 11. Sources
-    # -----------------------------------------------------
-
-    sources = [
-        weather.source,
-        "WeatherGPT Risk Engine",
-        "WeatherGPT ChromaDB Knowledge Base",
-    ]
-
-    if advisory_result:
-
-        sources.append(
-            "WeatherGPT Crop Advisory Database"
-        )
-
-
-    # -----------------------------------------------------
-    # 12. Translate disclaimer
-    # -----------------------------------------------------
 
     disclaimer = (
         "Weather information is provided for "
@@ -468,12 +408,58 @@ def chat(request: ChatRequest):
     if language != "en":
 
         try:
+            t0 = time.perf_counter()
 
-            disclaimer = (
-                translation_service.translate_from_english(
-                    disclaimer,
-                    language,
+            # Collect every English string that needs translation.
+            texts = [
+                english_reply,
+                weather.condition,
+                risk.reason,
+                risk.recommended_action,
+                disclaimer,
+            ]
+
+            advisory_index = None
+
+            if advisory_result:
+                advisory_index = len(texts)
+                texts.append(advisory_result.recommendation)
+
+            # One IndicTrans2 batch inference instead of
+            # separate inference for every field.
+            translated = translation_service.translate_batch_from_english(
+                texts,
+                language,
+            )
+
+            # Map translations back to their fields.
+            final_reply = translated[0]
+
+            localized_weather = weather.model_copy(
+                update={
+                    "condition": translated[1],
+                }
+            )
+
+            localized_risk = risk.model_copy(
+                update={
+                    "reason": translated[2],
+                    "recommended_action": translated[3],
+                }
+            )
+
+            disclaimer = translated[4]
+
+            if advisory_result and advisory_index is not None:
+                localized_advisory = advisory_result.model_copy(
+                    update={
+                        "recommendation": translated[advisory_index],
+                    }
                 )
+
+            print(
+                f"⏱ English → {language}: "
+                f"{time.perf_counter() - t0:.2f}s"
             )
 
         except Exception as e:
@@ -481,13 +467,33 @@ def chat(request: ChatRequest):
             raise HTTPException(
                 status_code=500,
                 detail=(
-                    f"Disclaimer translation failed: {str(e)}"
+                    f"Output translation failed: {str(e)}"
                 ),
             )
 
+    else:
+
+        # English requires no translation.
+        final_reply = english_reply
+    
 
     # -----------------------------------------------------
-    # 13. Create response
+    # 10. Sources
+    # -----------------------------------------------------
+
+    sources = [
+        weather.source,
+        "WeatherGPT Risk Engine",
+        "WeatherGPT ChromaDB Knowledge Base",
+    ]
+
+    if advisory_source:
+        sources.append(advisory_source)
+
+    
+
+    # -----------------------------------------------------
+    # 11. Create response
     # -----------------------------------------------------
 
     response = ChatResponse(
@@ -500,9 +506,8 @@ def chat(request: ChatRequest):
         disclaimer=disclaimer,
     )
 
-
     # -----------------------------------------------------
-    # 14. Log interaction
+    # 12. Log interaction
     # -----------------------------------------------------
 
     try:
@@ -521,13 +526,10 @@ def chat(request: ChatRequest):
 
         # Logging failure should not prevent
         # the user from receiving the weather response.
-        print(
-            f"Warning: failed to log query: {e}"
-        )
-
+        print(f"Warning: failed to log query: {e}")
 
     # -----------------------------------------------------
-    # 15. Return response
+    # 13. Return response
     # -----------------------------------------------------
 
     return response

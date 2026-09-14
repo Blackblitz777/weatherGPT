@@ -1,65 +1,37 @@
-import hashlib
-import math
 from pathlib import Path
 
 import chromadb
 
-from app.config import CHROMA_PATH
+from .config import CHROMA_PATH
 
 
-class SimpleEmbedder:
-    """
-    Small deterministic embedding function used by WeatherGPT RAG.
-
-    It is intentionally lightweight and works completely offline.
-    """
-
-    def __init__(self, dimensions=256):
-        self.dimensions = dimensions
-
-    def embed(self, text):
-        vector = [0.0] * self.dimensions
-
-        words = text.lower().split()
-
-        for word in words:
-            digest = hashlib.sha256(
-                word.encode("utf-8")
-            ).hexdigest()
-
-            index = int(digest[:8], 16) % self.dimensions
-            vector[index] += 1.0
-
-        norm = math.sqrt(
-            sum(value * value for value in vector)
-        )
-
-        if norm > 0:
-            vector = [
-                value / norm
-                for value in vector
-            ]
-
-        return vector
+# Validated empirically across two query difficulties: an easy case (0.66 relevant
+# vs 1.43 irrelevant) and a harder, vaguer-phrasing case (1.32 relevant vs 1.44
+# irrelevant). 1.35 sits just above the harder case's relevant cluster — tight
+# enough to filter clearly irrelevant queries, loose enough to keep legitimate
+# matches with softer phrasing.
+RELEVANCE_THRESHOLD = 1.35
 
 
 class RAGEngine:
 
     def __init__(self):
 
-        Path(CHROMA_PATH).mkdir(
-            parents=True,
-            exist_ok=True
-        )
+        Path(CHROMA_PATH).mkdir(parents=True, exist_ok=True)
 
-        self.embedder = SimpleEmbedder()
+        self.client = chromadb.PersistentClient(path=CHROMA_PATH)
 
-        self.client = chromadb.PersistentClient(
-            path=CHROMA_PATH
-        )
-
-        self.collection = self.client.get_or_create_collection(
+        # No embedding_function specified — Chroma uses its default
+        # (ONNX MiniLM) semantic embedding model, not a hash-based
+        # bag-of-words approximation.
+        self.knowledge_collection = self.client.get_or_create_collection(
             name="weathergpt_knowledge"
+        )
+        self.historical_collection = self.client.get_or_create_collection(
+            name="hyderabad_weather"
+        )
+        self.forecast_collection = self.client.get_or_create_collection(
+            name="hyderabad_forecast"
         )
 
         self._seed_documents()
@@ -67,7 +39,6 @@ class RAGEngine:
     def _seed_documents(self):
 
         documents = [
-
             {
                 "id": "rainfall_bands",
                 "text": (
@@ -79,7 +50,6 @@ class RAGEngine:
                 "source": "IMD rainfall classification",
                 "type": "knowledge",
             },
-
             {
                 "id": "heatwave",
                 "text": (
@@ -91,7 +61,6 @@ class RAGEngine:
                 "source": "WeatherGPT heatwave guidance",
                 "type": "knowledge",
             },
-
             {
                 "id": "flood_protocol",
                 "text": (
@@ -103,7 +72,6 @@ class RAGEngine:
                 "source": "WeatherGPT disaster protocol",
                 "type": "knowledge",
             },
-
             {
                 "id": "cyclone_protocol",
                 "text": (
@@ -114,7 +82,6 @@ class RAGEngine:
                 "source": "WeatherGPT disaster protocol",
                 "type": "knowledge",
             },
-
             {
                 "id": "agronomy",
                 "text": (
@@ -127,212 +94,144 @@ class RAGEngine:
             },
         ]
 
-        existing = self.collection.get()
-
-        existing_ids = set(
-            existing.get("ids", [])
-        )
-
-        new_documents = [
-            document
-            for document in documents
-            if document["id"] not in existing_ids
-        ]
+        existing = self.knowledge_collection.get()
+        existing_ids = set(existing.get("ids", []))
+        new_documents = [d for d in documents if d["id"] not in existing_ids]
 
         if not new_documents:
             return
 
-        self.collection.add(
-            ids=[
-                document["id"]
-                for document in new_documents
-            ],
-            documents=[
-                document["text"]
-                for document in new_documents
-            ],
-            embeddings=[
-                self.embedder.embed(
-                    document["text"]
-                )
-                for document in new_documents
-            ],
-            metadatas=[
-                {
-                    "source": document["source"],
-                    "type": document["type"],
-                }
-                for document in new_documents
-            ],
-        )
-
-    def add_document(
-        self,
-        document_id,
-        text,
-        source,
-        document_type="historical_weather",
-    ):
-        """
-        Add a new document to the existing WeatherGPT
-        ChromaDB collection.
-
-        This will be used later for historical weather data.
-        """
-
-        existing = self.collection.get(
-            ids=[document_id]
-        )
-
-        if existing.get("ids"):
-            return
-
-        self.collection.add(
-            ids=[document_id],
-            documents=[text],
-            embeddings=[
-                self.embedder.embed(text)
-            ],
-            metadatas=[
-                {
-                    "source": source,
-                    "type": document_type,
-                }
-            ],
+        self.knowledge_collection.add(
+            ids=[d["id"] for d in new_documents],
+            documents=[d["text"] for d in new_documents],
+            metadatas=[{"source": d["source"], "type": d["type"]} for d in new_documents],
         )
 
     def add_documents(
         self,
         documents,
+        collection_name="knowledge",
         source="Historical weather dataset",
         document_type="historical_weather",
     ):
         """
-        Add multiple documents to the existing RAG collection.
+        Add multiple documents to a named collection: "knowledge",
+        "historical", or "forecast".
 
         Each document must contain:
-            {
-                "id": "...",
-                "text": "..."
-            }
+            {"id": "...", "text": "..."}
         """
 
         if not documents:
             return
 
-        existing = self.collection.get()
+        collection = {
+            "knowledge": self.knowledge_collection,
+            "historical": self.historical_collection,
+            "forecast": self.forecast_collection,
+        }[collection_name]
 
-        existing_ids = set(
-            existing.get("ids", [])
-        )
-
-        new_documents = [
-            document
-            for document in documents
-            if document["id"] not in existing_ids
-        ]
+        existing = collection.get()
+        existing_ids = set(existing.get("ids", []))
+        new_documents = [d for d in documents if d["id"] not in existing_ids]
 
         if not new_documents:
             return
 
-        self.collection.add(
-            ids=[
-                document["id"]
-                for document in new_documents
-            ],
-            documents=[
-                document["text"]
-                for document in new_documents
-            ],
-            embeddings=[
-                self.embedder.embed(
-                    document["text"]
-                )
-                for document in new_documents
-            ],
+        collection.add(
+            ids=[d["id"] for d in new_documents],
+            documents=[d["text"] for d in new_documents],
             metadatas=[
                 {
-                    "source": document.get(
-                        "source",
-                        source
-                    ),
-                    "type": document.get(
-                        "type",
-                        document_type
-                    ),
+                    "source": d.get("source", source),
+                    "type": d.get("type", document_type),
                 }
-                for document in new_documents
+                for d in new_documents
             ],
         )
 
-    def retrieve_context(
-        self,
-        query,
-        n_results=3
-    ):
+    def replace_collection(self, collection_name, documents, metadatas):
+        """
+        Wipe and rebuild a collection fresh — used for forecast data,
+        which goes stale daily and should always reflect the latest pull.
+        """
 
-        query_embedding = self.embedder.embed(
-            query
-        )
+        name_map = {
+            "historical": "hyderabad_weather",
+            "forecast": "hyderabad_forecast",
+        }
+        chroma_name = name_map[collection_name]
 
-        results = self.collection.query(
-            query_embeddings=[query_embedding],
-            n_results=n_results,
-        )
+        try:
+            self.client.delete_collection(chroma_name)
+        except Exception:
+            pass
 
-        contexts = []
+        collection = self.client.get_or_create_collection(name=chroma_name)
 
-        documents = results.get(
-            "documents",
-            [[]]
-        )[0]
+        if collection_name == "historical":
+            self.historical_collection = collection
+        else:
+            self.forecast_collection = collection
 
-        metadatas = results.get(
-            "metadatas",
-            [[]]
-        )[0]
-
-        for document, metadata in zip(
-            documents,
-            metadatas
-        ):
-            contexts.append(
-                {
-                    "text": document,
-                    "source": metadata.get(
-                        "source",
-                        "knowledge base"
-                    ),
-                    "type": metadata.get(
-                        "type",
-                        "knowledge"
-                    ),
-                }
+        if documents:
+            collection.add(
+                ids=[d["id"] for d in documents],
+                documents=[d["text"] for d in documents],
+                metadatas=metadatas,
             )
 
+    def _query_one(self, collection, query, n_results):
+        results = collection.query(
+            query_texts=[query],
+            n_results=n_results,
+            include=["documents", "metadatas", "distances"],
+        )
+        documents = results.get("documents", [[]])[0] or []
+        metadatas = results.get("metadatas", [[]])[0] or []
+        distances = results.get("distances", [[]])[0] or []
+
+        contexts = []
+        for document, metadata, distance in zip(documents, metadatas, distances):
+            if distance <= RELEVANCE_THRESHOLD:
+                metadata = metadata or {}
+                contexts.append(
+                    {
+                        "text": document,
+                        "source": metadata.get("source")
+                        or metadata.get("date")
+                        or metadata.get("period", "knowledge base"),
+                        "type": metadata.get("type", "knowledge"),
+                        "distance": distance,
+                    }
+                )
+        return contexts
+
+    def retrieve_context(self, query, n_results=3):
+        """
+        Query across all three collections (general knowledge, historical
+        weather, live forecast) and return only chunks that pass the
+        relevance threshold, so irrelevant queries don't get padded with
+        noise just because Chroma always returns top-k regardless of quality.
+        """
+
+        contexts = (
+            self._query_one(self.knowledge_collection, query, n_results)
+            + self._query_one(self.historical_collection, query, n_results)
+            + self._query_one(self.forecast_collection, query, n_results)
+        )
         return contexts
 
     def count_documents(self):
-        """
-        Return the number of documents currently
-        stored in the WeatherGPT RAG collection.
-        """
-
-        result = self.collection.get()
-
-        return len(
-            result.get("ids", [])
+        return (
+            len(self.knowledge_collection.get().get("ids", []))
+            + len(self.historical_collection.get().get("ids", []))
+            + len(self.forecast_collection.get().get("ids", []))
         )
 
 
 rag_engine = RAGEngine()
 
 
-def retrieve_context(
-    query,
-    n_results=3
-):
-    return rag_engine.retrieve_context(
-        query,
-        n_results
-    )
+def retrieve_context(query, n_results=3):
+    return rag_engine.retrieve_context(query, n_results)
