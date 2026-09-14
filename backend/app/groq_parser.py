@@ -115,6 +115,8 @@ Do not include explanations.
 
 
 def parse_query(query: str) -> dict:
+    if groq_client is None:
+        raise RuntimeError("Groq is not configured.")
     """
     Parse a user query using Groq GPT-OSS-120B.
 

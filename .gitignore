@@ -23,3 +23,8 @@ __pycache__/
 *.bin
 !backend/data/chroma/**/*.bin
 *.safetensors
+
+# Legacy prototype files
+weather/weather_api.py
+weather/response_generator.py
+translation/languages.py

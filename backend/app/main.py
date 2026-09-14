@@ -1,5 +1,6 @@
 import time
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
+from .config import ADMIN_KEY
 from nlp.query_parser import WeatherQueryParser
 from .groq_parser import parse_query
 
@@ -133,17 +134,15 @@ def advisory(crop: str, hazard: str):
 
 
 @app.get("/logs")
-def logs(limit: int = 50):
+def logs(limit: int = 50, x_admin_key: str = Header(default="")):
+
+    if not ADMIN_KEY or x_admin_key != ADMIN_KEY:
+        raise HTTPException(status_code=403, detail="Not authorized.")
 
     if limit < 1 or limit > 500:
-        raise HTTPException(
-            status_code=400,
-            detail="Limit must be between 1 and 500.",
-        )
+        raise HTTPException(status_code=400, detail="Limit must be between 1 and 500.")
 
-    return {
-        "logs": get_query_logs(limit),
-    }
+    return {"logs": get_query_logs(limit)}
 
 
 # ---------------------------------------------------------

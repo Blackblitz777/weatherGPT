@@ -196,6 +196,41 @@ LANGUAGES = {
         "weather_ai": "കാലാവസ്ഥ + AI", "unknown": "അജ്ഞാതം",
         "backend_unavailable": "⚠️ AI ബാക്കെൻഡ് ലഭ്യമല്ല. WeatherGPT ബാക്കെൻഡ് ആരംഭിച്ച് വീണ്ടും ശ്രമിക്കുക.",
     },
+    "Marathi": {
+    "search_location": "📍 स्थान शोधा",
+    "temperature": "🌡️ तापमान",
+    "celsius": "सेल्सिअस (°C)",
+    "fahrenheit": "फॅरेनहाइट (°F)",
+    "current_weather": "सध्याचे हवामान",
+    "feels_like": "जाणवणारे तापमान",
+    "todays_high": "आजचे कमाल",
+    "todays_low": "आजचे किमान",
+    "weather_details": "📊 हवामान तपशील",
+    "humidity": "💧 आर्द्रता",
+    "wind": "💨 वारा",
+    "rain": "🌧️ पाऊस",
+    "pressure": "🔵 हवेचा दाब",
+    "forecast": "📅 7-दिवसांचा हवामान अंदाज",
+    "today": "आज",
+    "assistant": "🤖 WeatherGPT",
+    "assistant_desc": "हवामानाबद्दल काहीही विचारा.",
+    "chat_placeholder": "आजच्या हवामानाबद्दल विचारा...",
+    "voice_received": "🎙️ आवाजाची नोंद प्राप्त झाली. ती हवामानाच्या प्रश्नात रूपांतरित करण्यासाठी Speech-to-Text API जोडा.",
+    "city_not_found": "❌ शहर सापडले नाही. कृपया वैध शहराचे नाव प्रविष्ट करा.",
+    "weather_error": "❌ हवामानाची माहिती मिळू शकली नाही. कृपया पुन्हा प्रयत्न करा.",
+    "weather_update": "🌤️ हवामान अपडेट",
+    "condition": "स्थिती",
+    "main_title": "WeatherGPT 🌤️",
+    "main_subtitle": "तुमचा बुद्धिमान हवामान सहाय्यक",
+    "footer": "WeatherGPT • AI-सक्षम हवामान सहाय्यक • हॅकाथॉन प्रोटोटाइप",
+    "enter_city": "शहर प्रविष्ट करा...",
+    "language": "🌐 भाषा",
+    "loading_weather": "हवामान लोड होत आहे...",
+    "hackathon": "हॅकाथॉन प्रोटोटाइप",
+    "weather_ai": "हवामान + AI",
+    "unknown": "अज्ञात",
+    "backend_unavailable": "⚠️ AI बॅकएंड उपलब्ध नाही. कृपया WeatherGPT बॅकएंड सुरू करून पुन्हा प्रयत्न करा.",
+    },
 }
 
 
@@ -503,6 +538,7 @@ BACKEND_URL = os.getenv(
 BACKEND_LANGUAGE_CODES = {
     "English": "en", "Hindi": "hi", "Telugu": "te",
     "Tamil": "ta", "Kannada": "kn", "Malayalam": "ml",
+    "Marathi": "mr",
 }
 
 

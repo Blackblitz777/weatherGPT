@@ -5,11 +5,8 @@ from .config import GROQ_API_KEY, GROQ_MODEL
 from .models import Advisory, RiskAssessment, WeatherData
 
 
-if not GROQ_API_KEY:
-    raise RuntimeError("GROQ_API_KEY is not configured.")
-
 MODEL = GROQ_MODEL
-groq_client = Groq(api_key=GROQ_API_KEY)
+groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
 
 SYSTEM_PROMPT = """
@@ -120,6 +117,8 @@ def generate_response(
     advisory=None,
     rag_context=None
 ):
+    if groq_client is None:
+        return "AI responses are currently unavailable — please configure GROQ_API_KEY."
 
     prompt = _build_prompt(
         user_message,
@@ -159,6 +158,8 @@ def generate_crop_advisory(
     risk,
     rag_context=None
 ):
+    if groq_client is None:
+        raise RuntimeError("Groq is not configured; cannot generate crop advisory.")
     """
     Generate a crop-specific advisory when the curated
     advisory database does not contain the requested

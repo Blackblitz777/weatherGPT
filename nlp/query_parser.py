@@ -108,18 +108,18 @@ class WeatherQueryParser:
             "flood": "flood",
             "flooding": "flood",
 
-            "heat wave": "heat_wave",
-            "heatwave": "heat_wave",
-            "extreme heat": "heat_wave",
+            "heat wave": "heatwave",
+            "heatwave": "heatwave",
+            "extreme heat": "heatwave",
 
-            "strong wind": "strong_wind",
-            "high wind": "strong_wind",
-            "windstorm": "strong_wind",
-            "storm": "strong_wind",
+            "strong wind": "high_wind",
+            "high wind": "high_wind",
+            "windstorm": "high_wind",
+            "storm": "high_wind",
 
-            "cold wave": "cold_wave",
-            "coldwave": "cold_wave",
-            "extreme cold": "cold_wave",
+            "cold wave": "coldwave",
+            "coldwave": "coldwave",
+            "extreme cold": "coldwave",
 
             # Additional disasters
             "cyclone": "cyclone",
