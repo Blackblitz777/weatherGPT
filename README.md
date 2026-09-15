@@ -10,6 +10,7 @@ A FastAPI-backed, Streamlit-fronted Retrieval-Augmented Generation (RAG) system 
 ![Groq](https://img.shields.io/badge/Groq-GPT--OSS-orange)
 ![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector%20Store-blue)
 ![IndicTrans2](https://img.shields.io/badge/IndicTrans2-Multilingual-purple)
+![License](https://img.shields.io/badge/License-MIT-green)
 
 ---
 
