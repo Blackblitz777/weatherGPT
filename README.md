@@ -45,52 +45,52 @@ This project demonstrates core RAG concepts including semantic retrieval, determ
 ```text
 ┌──────────────────────┐
 │   User Query (any    │
-│   supported language) │
+│   supported language)│
 └──────────┬───────────┘
            ↓
 ┌──────────────────────┐
-│  Language Detection   │
-│  (detect_language)    │
+│  Language Detection  │
+│  (detect_language)   │
 └──────────┬───────────┘
            ↓
 ┌──────────────────────┐
-│ Translate to English  │
-│ (IndicTrans2)         │
+│ Translate to English │
+│ (IndicTrans2)        │
 └──────────┬───────────┘
            ↓
 ┌──────────────────────┐
-│  Query Understanding  │
-│ Groq 120B parser  ──┐ │
-│ (fallback: rule-      │
-│  based WeatherQuery   │
-│  Parser)              │
+│  Query Understanding │
+│  Groq 120B parser    │
+│  (fallback: rule-    │
+│  based WeatherQuery  │
+│  Parser)             │
 └──────────┬───────────┘
            ↓
 ┌──────────────────────┐        ┌───────────────────────┐
-│   Weather Data Fetch  │        │  RAG Retrieval (Chroma)│
-│   (weather_service)   │        │  knowledge / historical/│
-└──────────┬───────────┘        │  forecast collections  │
-           ↓                    └───────────┬─────────────┘
+│   Weather Data Fetch │        │ RAG Retrieval (Chroma)│
+│   (weather_service)  │        │ knowledge/historical/ │
+└──────────┬───────────┘        │ forecast collections  │
+           ↓                    └───────────┬───────────┘
 ┌──────────────────────┐                    │
-│ Deterministic Risk    │                    │
-│ Engine (risk_engine)  │                    │
+│ Deterministic Risk   │                    │
+│ Engine (risk_engine) │                    │
 └──────────┬───────────┘                    │
            ↓                                ↓
 ┌────────────────────────────────────────────────┐
-│     Crop Advisory (DB match, else LLM-gen)      │
-└──────────────────────┬───────────────────────────┘
-                        ↓
+│     Crop Advisory (DB match, else LLM-gen)     │
+└──────────────────────┬─────────────────────────┘
+                       ↓
 ┌──────────────────────────────────┐
 │  Groq 20B — Grounded Generation  │
 │  (weather + risk + advisory +    │
 │   RAG context → response)        │
 └──────────────────┬───────────────┘
-                    ↓
+                   ↓
 ┌──────────────────────────────────┐
 │ Batched Translation back to      │
 │ user's original language         │
 └──────────────────┬───────────────┘
-                    ↓
+                   ↓
 ┌──────────────────────────────────┐
 │   Final Response + Structured    │
 │   Fields returned to frontend    │
@@ -102,7 +102,7 @@ This project demonstrates core RAG concepts including semantic retrieval, determ
 ## Project Structure
 
 ```text
-WeatherGPT77/
+WeatherGPT/
 │
 ├── backend/
 │   ├── app/
