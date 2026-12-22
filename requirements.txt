@@ -7,5 +7,5 @@ chromadb
 pandas
 python-dotenv
 pydantic
-transformers==4.57.3
+transformers==5.25.0
 indictranstoolkit==1.1.1
